@@ -134,7 +134,10 @@ class UserIntegrationTests(unittest.TestCase):
                 self.assertEqual((actor["x"], actor["y"]), expected)
             for action, field, value in (("hoe", "tilled", True), ("water", "watered", True), ("seed", "seed", "turnip")):
                 player.send(json.dumps({"type": "plot", "x": 70, "y": 46, "action": action}))
-                plot = json.loads(player.recv(timeout=3))["plot"]
+                event = json.loads(player.recv(timeout=3))
+                while event["type"] != "plot":
+                    event = json.loads(player.recv(timeout=3))
+                plot = event["plot"]
                 self.assertEqual((plot["x"], plot["y"]), (70, 46))
                 self.assertEqual(plot[field], value)
             # Invalid plots must be ignored, with no broadcast before the reset.
@@ -142,6 +145,8 @@ class UserIntegrationTests(unittest.TestCase):
                 player.send(json.dumps({"type": "plot", "x": x, "y": y, "action": "hoe"}))
             player.send(json.dumps({"type": "reset"}))
             state = json.loads(player.recv(timeout=3))
+            while state["type"] == "inventory":
+                state = json.loads(player.recv(timeout=3))
             self.assertEqual(state["type"], "state")
             self.assertEqual(state["plots"], {})
 

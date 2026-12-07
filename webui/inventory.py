@@ -1,0 +1,75 @@
+"""Inventory rules shared by persistence and gameplay; no client-supplied quantities."""
+from copy import deepcopy
+
+CAPACITY = 24
+STACK_LIMIT = 99
+GROWTH_SECONDS = 60
+ITEMS = {
+    "turnip_seed": {"name": "芜菁种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
+    "turnip": {"name": "芜菁", "category": "crops", "description": "刚从田里收获的新鲜芜菁，先好好收进背包。"},
+    "wood": {"name": "木材", "category": "materials", "description": "结实的木材，留作今后的建造材料。"},
+    "stone": {"name": "石头", "category": "materials", "description": "从农场收集的石料，留作今后的建造材料。"},
+}
+
+
+class InventoryError(ValueError):
+    pass
+
+
+def starter_slots():
+    return [
+        {"itemId": "turnip_seed", "quantity": 12},
+        {"itemId": "wood", "quantity": 24},
+        {"itemId": "stone", "quantity": 16},
+    ] + [None] * (CAPACITY - 3)
+
+
+def change_item(slots, item_id, delta):
+    """Return a changed copy, or fail without consuming items or partial insertion."""
+    if item_id not in ITEMS or type(delta) is not int or delta == 0:
+        raise InventoryError("无效的物品操作")
+    result = deepcopy(slots)
+    if delta < 0:
+        if sum(slot["quantity"] for slot in result if slot and slot["itemId"] == item_id) < -delta:
+            raise InventoryError(f"{ITEMS[item_id]['name']}不足")
+        remaining = -delta
+        for index, slot in enumerate(result):
+            if slot and slot["itemId"] == item_id:
+                used = min(remaining, slot["quantity"])
+                slot["quantity"] -= used
+                remaining -= used
+                if not slot["quantity"]:
+                    result[index] = None
+                if not remaining:
+                    break
+    else:
+        remaining = delta
+        for slot in result:
+            if slot and slot["itemId"] == item_id:
+                added = min(remaining, STACK_LIMIT - slot["quantity"])
+                slot["quantity"] += added
+                remaining -= added
+        for index, slot in enumerate(result):
+            if slot is None and remaining:
+                added = min(remaining, STACK_LIMIT)
+                result[index] = {"itemId": item_id, "quantity": added}
+                remaining -= added
+        if remaining:
+            raise InventoryError("背包已满，请先整理背包")
+    return result
+
+
+def sort_slots(slots):
+    totals = {}
+    for slot in slots:
+        if slot:
+            totals[slot["itemId"]] = totals.get(slot["itemId"], 0) + slot["quantity"]
+    result = [None] * CAPACITY
+    for item_id in ITEMS:
+        if totals.get(item_id):
+            result = change_item(result, item_id, totals[item_id])
+    return result
+
+
+def inventory_state(slots):
+    return {"capacity": CAPACITY, "stackLimit": STACK_LIMIT, "slots": slots, "items": ITEMS}

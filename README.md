@@ -78,13 +78,21 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 地图 JSON 第 1 版包含 `name`、`width`、`height`、`tileSize`、`borderTiles`、`terrain` 和 `objects`。地形使用整数格坐标，物件保存渲染锚点坐标（建筑底部中心、普通物件底部中心、水景中心）；编辑器自动把左上角网格坐标换算成这些锚点，因此 JSON 中物件坐标可能为小数。素材目录和初始地图分别位于 `webui/frontend/src/assets/map-catalog.json` 与 `default-map.json`。
 
+## 背包与种植
+
+- 点击「打开背包」或按 **B** 查看背包；按 **B / Esc** 关闭。支持种子、收获、材料筛选，点击物品查看说明，「整理背包」会合并同类堆叠并排序。
+- 每个用户有独立的 **24 格**背包，同类物品每格最多 **99 个**。首次打开时发放芜菁种子 12 个、木材 24 个、石头 16 个；刷新、断线或重启不会重复发放。同一用户在不同页面、不同房间的背包实时同步。
+- **1 锄头**开垦 → **3 种子**播种（消耗 1 个种子）→ **2 水壶**浇水 → 等待 **60 秒** → **4 收获**（芜菁自动入包）。也可以先浇水再播种。用空格操作面前地块，或点击地块使用当前工具。
+- 已播种的土地不能再次播种或用锄头覆盖；背包满时收获失败，作物留在田里。收获后的土地可继续播种。公共农场里的成熟作物由最先收获的玩家获得。
+- 物品数量与成熟时间由服务端校验。背包随 `user_id` 存入数据库；删除用户也会删除其背包。运行时农田仍存于内存，重启服务或重置农田会清除作物，不返还已消耗的种子。
+
 ## 数据存储
 
 配置 `POSTGRES_HOST` 时使用 PostgreSQL，并读取 `POSTGRES_PORT`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`。Docker Compose 已配置该方式。
 
 没有配置 `POSTGRES_HOST` 时使用 SQLite，默认路径为容器内 `/app/data/users.sqlite3`，可通过 `SQLITE_PATH` 覆盖。Compose 将该目录映射到项目根目录的 `data/sqlite`。服务启动时自动创建表。
 
-用户资料和编辑器保存的静态地图持久化于数据库，重启后保留；运行时耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
+用户资料、背包物品和编辑器保存的静态地图持久化于数据库，重启后保留；运行时耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
 
 ## 构建与检查
 
@@ -100,7 +108,7 @@ docker compose build webui
 docker compose -f docker-compose.yml -f docker-compose.dev.yml exec webui python -m unittest discover -s tests -v
 ```
 
-测试使用临时 SQLite 数据库和独立服务，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，不覆盖真实 PostgreSQL 实例。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
+测试使用临时 SQLite 数据库和独立服务，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，以及背包堆叠、播种消耗、成熟收获、容量不足、多页面同步与背包重启持久化，不覆盖真实 PostgreSQL 实例。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
 ## 像素素材
 
 游戏采用原创 32×32 田园像素资源。图鉴：`/art/index.html`；完整素材包：`/art/little-acre-32px.zip`。513 个素材帧，包括 12 位 NPC、地形自动拼接、四配色四方向玩家农夫、作物、物件和 UI 图标。较大的木屋与树木使用 32×32 小块拼装。像素采样工具：`/tools/pixel-grid-tool.html`，支持网格对齐、面积平均与量化主色采样、误差可视化及结果导出。

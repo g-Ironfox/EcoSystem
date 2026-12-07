@@ -1,0 +1,218 @@
+"""Inventory invariants plus real HTTP/WebSocket persistence and gameplay."""
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+from websockets.sync.client import connect
+
+from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots
+
+
+def count(slots, item_id):
+    return sum(slot["quantity"] for slot in slots if slot and slot["itemId"] == item_id)
+
+
+class InventoryRulesTests(unittest.TestCase):
+    def test_stack_split_merge_and_atomic_capacity_failure(self):
+        slots = change_item([None] * CAPACITY, "turnip", 100)
+        self.assertEqual([slot["quantity"] for slot in slots if slot], [99, 1])
+        slots = change_item(slots, "turnip", -99)
+        self.assertIsNone(slots[0])
+        self.assertEqual(count(slots, "turnip"), 1)
+        self.assertEqual(sort_slots(slots)[0], {"itemId": "turnip", "quantity": 1})
+        full = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
+        before = json.dumps(full)
+        with self.assertRaises(InventoryError):
+            change_item(full, "turnip", 1)
+        self.assertEqual(json.dumps(full), before)
+        full[0]["quantity"] = 98
+        with self.assertRaises(InventoryError):
+            change_item(full, "wood", 2)
+        self.assertEqual(full[0]["quantity"], 98)
+
+    def test_exhausted_seeds_free_slot_and_cannot_underflow(self):
+        slots = starter_slots()
+        empty = change_item(slots, "turnip_seed", -12)
+        self.assertIsNone(empty[0])
+        with self.assertRaises(InventoryError):
+            change_item(empty, "turnip_seed", -1)
+        self.assertEqual(count(slots, "turnip_seed"), 12)
+        for item, delta in (("unknown", 1), ("wood", True), ("wood", 0), ("wood", 1.5)):
+            with self.assertRaises(InventoryError):
+                change_item(slots, item, delta)
+
+    def test_sort_merges_stacks_and_preserves_totals(self):
+        slots = [None, {"itemId": "wood", "quantity": 50}, {"itemId": "wood", "quantity": 60}, {"itemId": "turnip_seed", "quantity": 1}] + [None] * 20
+        sorted_slots = sort_slots(slots)
+        self.assertEqual(len(sorted_slots), CAPACITY)
+        self.assertEqual([s["quantity"] for s in sorted_slots if s], [1, 99, 11])
+        self.assertEqual(count(sorted_slots, "wood"), 110)
+        self.assertIsNone(slots[0])
+
+
+class InventoryIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.storage = tempfile.TemporaryDirectory(prefix="little-acre-inventory-")
+        cls.database = str(Path(cls.storage.name) / "test.sqlite3")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            cls.port = listener.getsockname()[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.start_server()
+
+    @classmethod
+    def start_server(cls):
+        env = os.environ.copy()
+        env.pop("POSTGRES_HOST", None)
+        env["SQLITE_PATH"] = cls.database
+        # Only the isolated test process grows crops faster; production stays 60s.
+        cls.server = subprocess.Popen(
+            [sys.executable, "-c", f"import main, uvicorn; main.GROWTH_SECONDS = 1; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
+            cwd=Path(__file__).resolve().parents[1], env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        for _ in range(100):
+            try:
+                with urlopen(cls.base + "/api/health", timeout=1):
+                    return
+            except (URLError, OSError):
+                if cls.server.poll() is not None:
+                    break
+                time.sleep(.1)
+        cls.server.terminate()
+        cls.server.wait(timeout=5)
+        raise RuntimeError("Inventory test server did not start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(timeout=5)
+        cls.storage.cleanup()
+
+    def setUp(self):
+        self.user = "bag-" + uuid.uuid4().hex[:10]
+        self.room = self.user
+
+    def open_player(self, user=None, room=None):
+        ws = connect(f"ws://127.0.0.1:{self.port}/ws/{room or self.room}?user_id={user or self.user}", open_timeout=3)
+        welcome = json.loads(ws.recv(timeout=3))
+        self.assertEqual(welcome["type"], "welcome")
+        self.receive(ws, "state")
+        return ws, welcome
+
+    def receive(self, ws, kind):
+        for _ in range(50):
+            event = json.loads(ws.recv(timeout=3))
+            if event["type"] == kind:
+                return event
+        self.fail(f"Missing {kind} event")
+
+    def action(self, ws, action, x=8, y=7, expected="plot"):
+        ws.send(json.dumps({"type": "plot", "action": action, "x": x, "y": y}))
+        return self.receive(ws, expected)
+
+    def replace_slots(self, slots):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute("UPDATE user_inventories SET body = ? WHERE user_id = ?", (json.dumps(slots), self.user))
+
+    def test_starter_inventory_persistence_restart_isolation_and_delete(self):
+        ws, welcome = self.open_player()
+        with ws:
+            self.assertEqual(welcome["inventory"]["capacity"], 24)
+            self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 12)
+            self.action(ws, "hoe")
+            self.action(ws, "seed")
+            self.assertEqual(count(self.receive(ws, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+        type(self).server.terminate()
+        type(self).server.wait(timeout=5)
+        type(self).start_server()
+        ws, welcome = self.open_player()
+        with ws:
+            self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 11)
+        other, welcome = self.open_player(user="other-" + self.user)
+        with other:
+            self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 12)
+        request = Request(self.base + f"/api/admin/users/{self.user}", method="DELETE")
+        with urlopen(request, timeout=3):
+            pass
+        ws, welcome = self.open_player()
+        with ws:
+            self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 12)
+
+    def test_consumption_rejections_and_same_user_tabs_across_rooms(self):
+        one, _ = self.open_player()
+        two, _ = self.open_player(room=self.room + "-other")
+        with one, two:
+            self.action(one, "seed", expected="action_result")
+            self.action(one, "hoe")
+            self.action(one, "seed")
+            self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+            self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+            self.assertIn("已经播种", self.action(one, "seed", expected="action_result")["message"])
+            self.assertIn("已经种下", self.action(one, "hoe", expected="action_result")["message"])
+            self.assertIn("浇水", self.action(one, "harvest", expected="action_result")["message"])
+            # Client-provided grant quantities are ignored; sort only rearranges.
+            one.send(json.dumps({"type": "inventory", "action": "sort", "itemId": "turnip_seed", "quantity": 999}))
+            self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+            self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+
+    def test_seed_exhaustion_does_not_change_plot(self):
+        ws, _ = self.open_player()
+        with ws:
+            self.replace_slots([None] * CAPACITY)
+            self.action(ws, "hoe")
+            self.assertIn("不足", self.action(ws, "seed", expected="action_result")["message"])
+            self.action(ws, "water")
+            self.assertNotIn("seed", self.action(ws, "water")["plot"])
+
+    def test_maturity_full_bag_and_single_harvest(self):
+        ws, _ = self.open_player()
+        with ws:
+            self.action(ws, "hoe")
+            self.action(ws, "water")
+            seeded = self.action(ws, "seed")["plot"]
+            self.assertIn("maturesAt", seeded)
+            self.receive(ws, "inventory")
+            self.assertIn("没成熟", self.action(ws, "harvest", expected="action_result")["message"])
+            time.sleep(1.1)
+            full = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
+            self.replace_slots(full)
+            self.assertIn("已满", self.action(ws, "harvest", expected="action_result")["message"])
+            full[-1] = None
+            self.replace_slots(full)
+            harvested = self.action(ws, "harvest")["plot"]
+            self.assertTrue(harvested["tilled"])
+            self.assertNotIn("seed", harvested)
+            self.assertNotIn("maturesAt", harvested)
+            self.assertEqual(count(self.receive(ws, "inventory")["inventory"]["slots"], "turnip"), 1)
+            self.assertIn("没有", self.action(ws, "harvest", expected="action_result")["message"])
+
+    def test_shared_crop_only_one_player_can_harvest_and_inventory_is_private(self):
+        one, _ = self.open_player()
+        two, other_welcome = self.open_player(user="other-" + self.user)
+        with one, two:
+            self.action(one, "hoe")
+            self.action(one, "seed")
+            self.receive(one, "inventory")
+            self.action(one, "water")
+            # Other identities receive shared plots, never a private inventory.
+            for _ in range(3):
+                self.assertEqual(json.loads(two.recv(timeout=3))["type"], "plot")
+            time.sleep(1.1)
+            self.action(two, "harvest")
+            self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip"), 1)
+            self.assertIn("没有", self.action(one, "harvest", expected="action_result")["message"])
+            one.send(json.dumps({"type": "inventory", "action": "sort"}))
+            self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip"), 0)
+            self.assertEqual(count(other_welcome["inventory"]["slots"], "turnip_seed"), 12)

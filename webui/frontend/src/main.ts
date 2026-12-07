@@ -5,10 +5,11 @@ import farmAtlasDataUrl from './assets/farm-atlas.json?url';
 import { MapRenderer } from './map-renderer';
 import { DEFAULT_MAP, type MapDocument } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
+import { InventoryUI } from './inventory';
 
-type Tool = 'hoe' | 'water' | 'seed';
+type Tool = 'hoe' | 'water' | 'seed' | 'harvest';
 type PlayerData = { id: string; name: string; x: number; y: number; color: string; facing?: string; moving?: boolean; kind?: 'player' | 'npc'; character?: string };
-type Plot = { x: number; y: number; tilled?: boolean; watered?: boolean; seed?: string };
+type Plot = { x: number; y: number; tilled?: boolean; watered?: boolean; seed?: string; maturesAt?: number };
 
 const TILE = 32;
 const COLS = 72;
@@ -30,6 +31,14 @@ let userName = '你';
 let sceneRef: FarmScene | undefined;
 let currentMap: MapDocument = DEFAULT_MAP;
 let toastTimer = 0;
+let serverOffset = 0;
+const inventoryUI = new InventoryUI(
+  () => {
+    if (socket?.readyState === WebSocket.OPEN) send({ type: 'inventory', action: 'sort' });
+    else notify('连接农场后才能整理背包');
+  },
+  () => document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]')?.click(),
+);
 
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
 const playerCount = document.querySelector<HTMLElement>('#player-count')!;
@@ -64,6 +73,8 @@ function connect() {
   socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?user_id=${encodeURIComponent(userId)}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
+    if (data.inventory) inventoryUI.update(data.inventory);
+    if (data.type === 'action_result') { notify(data.message); return; }
     if (data.type === 'error') {
       reconnectAllowed = false;
       const messages: Record<string, string> = {
@@ -88,6 +99,7 @@ function connect() {
       document.querySelector<HTMLAnchorElement>('.brand')!.href = `/?user_id=${encodeURIComponent(userId)}`;
     }
     if (data.type === 'state') {
+      serverOffset = data.serverTime - Date.now();
       players.clear();
       Object.entries(data.players as Record<string, PlayerData>).forEach(([id, player]) => players.set(id, player));
       plots.clear();
@@ -101,6 +113,7 @@ function connect() {
     }
     if (data.type === 'plot') {
       const plot = data.plot as Plot;
+      if (data.actorId === playerId && data.message) notify(data.message);
       plots.set(`${plot.x},${plot.y}`, plot);
       sceneRef?.drawPlot(plot);
       for (const [dx, dy] of [[-1,0],[1,0],[0,-1],[0,1]]) {
@@ -152,7 +165,12 @@ class FarmScene extends Phaser.Scene {
     this.setMap(currentMap);
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
-    this.input.keyboard!.on('keydown-SPACE', () => this.useTool());
+    this.input.keyboard!.removeCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.input.keyboard!.on('keydown-SPACE', (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.tool')) return;
+      if (!inventoryUI.isOpen) { event.preventDefault(); this.useTool(); }
+    });
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       const tile = this.tileAt(pointer.worldX, pointer.worldY);
       this.faceTile(tile.x, tile.y);
@@ -168,6 +186,9 @@ class FarmScene extends Phaser.Scene {
     this.fitCamera();
     this.scale.on('resize', () => this.fitCamera());
     this.syncScene();
+    this.time.addEvent({ delay: 1000, loop: true, callback: () => {
+      for (const plot of plots.values()) if (plot.seed) this.drawPlot(plot);
+    } });
   }
 
   private fitCamera() {
@@ -218,6 +239,8 @@ class FarmScene extends Phaser.Scene {
   }
 
   private useTool(target = this.targetTile()) {
+    if (inventoryUI.isOpen) return;
+    if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
     const tile = target;
     if (tile.x < BORDER_TILES || tile.x >= COLS - BORDER_TILES
       || tile.y < BORDER_TILES || tile.y >= ROWS - BORDER_TILES) {
@@ -227,8 +250,6 @@ class FarmScene extends Phaser.Scene {
     const plot = plots.get(`${tile.x},${tile.y}`);
     if (activeTool === 'hoe' || plot?.tilled) {
       send({ type: 'plot', x: tile.x, y: tile.y, action: activeTool });
-      if (activeTool === 'hoe') notify(plot?.tilled ? '土地恢复原样' : '开垦了一块土地');
-      else notify(activeTool === 'water' ? '作物喝饱水啦' : '种子埋进土里了');
     } else {
       notify('先用锄头开垦土地');
     }
@@ -243,7 +264,10 @@ class FarmScene extends Phaser.Scene {
     const mask = Number(adjacent(plot.x, plot.y - 1)) + Number(adjacent(plot.x + 1, plot.y)) * 2
       + Number(adjacent(plot.x, plot.y + 1)) * 4 + Number(adjacent(plot.x - 1, plot.y)) * 8;
     tile.add(this.add.image(0, 0, 'farm', (plot.watered ? 'wet-' : 'soil-') + mask).setOrigin(0));
-    if (plot.seed) tile.add(this.add.image(0, 0, 'farm', plot.watered ? 'crop-1' : 'crop-0').setOrigin(0));
+    if (plot.seed) {
+      const mature = plot.maturesAt !== undefined && Date.now() + serverOffset >= plot.maturesAt;
+      tile.add(this.add.image(0, 0, 'farm', mature ? 'crop-2' : plot.watered ? 'crop-1' : 'crop-0').setOrigin(0));
+    }
   }
 
   syncScene(redrawPlots = true) {
@@ -278,10 +302,10 @@ class FarmScene extends Phaser.Scene {
 
   update(_time: number, delta: number) {
     if (!reconnectAllowed || socket?.readyState !== WebSocket.OPEN) return;
-    const left = this.cursors.left.isDown || this.keys.A.isDown;
-    const right = this.cursors.right.isDown || this.keys.D.isDown;
-    const up = this.cursors.up.isDown || this.keys.W.isDown;
-    const down = this.cursors.down.isDown || this.keys.S.isDown;
+    const left = !inventoryUI.isOpen && (this.cursors.left.isDown || this.keys.A.isDown);
+    const right = !inventoryUI.isOpen && (this.cursors.right.isDown || this.keys.D.isDown);
+    const up = !inventoryUI.isOpen && (this.cursors.up.isDown || this.keys.W.isDown);
+    const down = !inventoryUI.isOpen && (this.cursors.down.isDown || this.keys.S.isDown);
     let dx = Number(right) - Number(left);
     let dy = Number(down) - Number(up);
     const wasMoving = this.moving;
@@ -345,7 +369,9 @@ document.querySelectorAll<HTMLButtonElement>('.tool').forEach((button) => {
 
 window.addEventListener('keydown', (event) => {
   const key = event.key;
-  if (['1', '2', '3'].includes(key)) document.querySelector<HTMLButtonElement>(`.tool[data-tool="${({ '1': 'hoe', '2': 'water', '3': 'seed' } as Record<string, string>)[key]}"]`)?.click();
+  if ((key === 'b' || key === 'B') && !event.repeat) { event.preventDefault(); inventoryUI.toggle(); }
+  if (inventoryUI.isOpen) return;
+  if (['1', '2', '3', '4'].includes(key)) document.querySelector<HTMLButtonElement>(`.tool[data-tool="${({ '1': 'hoe', '2': 'water', '3': 'seed', '4': 'harvest' } as Record<string, string>)[key]}"]`)?.click();
 });
 
 document.querySelector('#clear-farm')?.addEventListener('click', () => {

@@ -31,16 +31,26 @@
           <div class="tool-list" role="group" aria-label="选择农具">
             <button class="tool active" data-tool="hoe"><span class="tool-icon hoe-icon"><img src="/src/assets/icon-hoe.png" alt="" /></span><span><strong>锄头</strong><small>开垦土地</small></span><kbd>1</kbd></button>
             <button class="tool" data-tool="water"><span class="tool-icon water-icon"><img src="/src/assets/icon-water.png" alt="" /></span><span><strong>水壶</strong><small>浇灌作物</small></span><kbd>2</kbd></button>
-            <button class="tool" data-tool="seed"><span class="tool-icon seed-icon"><img src="/src/assets/icon-seed.png" alt="" /></span><span><strong>芜菁种子</strong><small>播种 · 12 个</small></span><kbd>3</kbd></button>
+            <button class="tool" data-tool="seed"><span class="tool-icon seed-icon"><img src="/src/assets/icon-seed.png" alt="" /></span><span><strong>芜菁种子</strong><small id="seed-count">正在读取种子</small></span><kbd>3</kbd></button>
+            <button class="tool" data-tool="harvest"><span class="tool-icon harvest-icon"><img src="/src/assets/icon-turnip.png" alt="" /></span><span><strong>收获</strong><small>采收成熟作物</small></span><kbd>4</kbd></button>
           </div>
           <div class="divider"></div>
           <div class="section-label inventory-label"><span>随身物品</span><button class="text-button" id="clear-farm">重置农田</button></div>
-          <div class="inventory"><div class="item"><span class="item-emoji"><img src="/src/assets/icon-turnip.png" alt="" /></span><span><b>芜菁种子</b><small>12 个</small></span></div><div class="item"><span class="item-emoji"><img src="/src/assets/icon-wood.png" alt="" /></span><span><b>木材</b><small>24 个</small></span></div><div class="item"><span class="item-emoji"><img src="/src/assets/icon-stone.png" alt="" /></span><span><b>石头</b><small>16 个</small></span></div></div>
-          <div class="farm-note"><span>✦</span><p>小提示：开垦一块土地，然后播下种子。你的朋友也能在同一片农场帮忙。</p></div>
+          <div class="inventory" id="inventory-preview" aria-live="polite">正在读取背包…</div>
+          <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
+          <div class="farm-note"><span>✦</span><p>开垦 → 播种 → 浇水，等待 60 秒后按 4 收获。物品会放进你的背包，按 B 随时查看。</p></div>
           <footer>小小农场 · 一起慢慢长大 <a href="/editor.html" target="_blank" rel="noopener">地图编辑器 ↗</a><a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
         </aside>
       </main>
     </div>
+    <dialog id="inventory-dialog" class="inventory-dialog" aria-labelledby="inventory-title" aria-describedby="inventory-status">
+      <header class="backpack-heading"><div><span class="eyebrow">随身收纳 · LITTLE ACRE</span><h2 id="inventory-title">我的背包</h2></div><button class="icon-button" id="close-inventory" aria-label="关闭背包" autofocus>×</button></header>
+      <p class="backpack-status" id="inventory-status" aria-live="polite">正在读取背包…</p>
+      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
+      <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
+      <div class="inventory-detail" id="inventory-detail">选择一件物品，查看它的用途。</div>
+      <footer class="backpack-footer"><span>物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

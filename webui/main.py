@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from map_data import DEFAULT_MAP, MapSave
+from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
 
 app = FastAPI(title="Little Acre", version="0.1.0")
 WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
@@ -78,6 +79,11 @@ def initialize_database() -> None:
             created_at TEXT NOT NULL,
             last_seen TEXT NOT NULL
         )""")
+        execute(connection, """CREATE TABLE IF NOT EXISTS user_inventories (
+            user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+            body TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
         execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
             map_id TEXT PRIMARY KEY,
             body TEXT NOT NULL,
@@ -105,6 +111,36 @@ def ensure_user(user_id: str) -> dict[str, Any]:
     with db_session() as connection:
         execute(connection, "INSERT INTO users (user_id, display_name, active, created_at, last_seen) VALUES (%s, %s, TRUE, %s, %s) ON CONFLICT (user_id) DO UPDATE SET last_seen = EXCLUDED.last_seen", (user_id, f"Farmer {user_id[:8]}", now, now))
         return dict(execute(connection, "SELECT user_id, display_name, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
+
+
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False) -> dict[str, Any]:
+    with db_session() as connection:
+        # Serialize read/modify/write across tabs and server connections.
+        if isinstance(connection, sqlite3.Connection):
+            execute(connection, "BEGIN IMMEDIATE")
+        execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
+                (user_id, json.dumps(starter_slots()), utc_now()))
+        lock = "" if isinstance(connection, sqlite3.Connection) else " FOR UPDATE"
+        row = execute(connection, "SELECT body FROM user_inventories WHERE user_id = %s" + lock, (user_id,)).fetchone()
+        slots = json.loads(row["body"])
+        if item_id is not None or sort:
+            slots = sort_slots(slots) if sort else change_item(slots, item_id, delta)
+            execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s WHERE user_id = %s",
+                    (json.dumps(slots), utc_now(), user_id))
+    return inventory_state(slots)
+
+
+async def sync_inventory(user_id: str) -> None:
+    # Inventory belongs to the identity, including tabs in different farm rooms.
+    for room in tuple(rooms.values()):
+        for actor_id, actor in tuple(room["players"].items()):
+            if actor["userId"] == user_id:
+                active_socket = room["player_sockets"].get(actor_id)
+                if active_socket:
+                    try:
+                        await active_socket.send_json({"type": "inventory", "inventory": user_inventory(user_id)})
+                    except (RuntimeError, WebSocketDisconnect, OSError):
+                        pass
 
 
 class UserCreate(BaseModel):
@@ -273,6 +309,7 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
 async def delete_user(user_id: str) -> dict[str, bool]:
     validate_user_id(user_id)
     with db_session() as connection:
+        execute(connection, "DELETE FROM user_inventories WHERE user_id = %s", (user_id,))
         cursor = execute(connection, "DELETE FROM users WHERE user_id = %s", (user_id,))
         if cursor.rowcount == 0:
             raise HTTPException(404, "User not found")
@@ -308,7 +345,9 @@ async def serve_actor(socket: WebSocket, room_id: str, player: dict[str, Any]) -
     room["player_sockets"][player_id] = socket
     room["players"][player_id] = player
     try:
+        inventory = user_inventory(player["userId"]) if player["kind"] == "player" else None
         await socket.send_json({
+            "inventory": inventory,
             "type": "welcome", "playerId": player_id, "userId": player["userId"],
             "displayName": player["name"], "world": WORLD, "player": player, **load_map(),
         })
@@ -331,6 +370,10 @@ async def serve_actor(socket: WebSocket, room_id: str, player: dict[str, Any]) -
             elif player["kind"] == "npc":
                 # NPC controllers may move their own actor; farming stays with users.
                 continue
+            elif kind == "inventory":
+                if message.get("action") == "sort":
+                    user_inventory(player["userId"], sort=True)
+                    await sync_inventory(player["userId"])
             elif kind == "plot":
                 try:
                     x, y = int(message.get("x", -1)), int(message.get("y", -1))
@@ -339,18 +382,54 @@ async def serve_actor(socket: WebSocket, room_id: str, player: dict[str, Any]) -
                 if WORLD["borderTiles"] <= x < WORLD["width"] - WORLD["borderTiles"] and WORLD["borderTiles"] <= y < WORLD["height"] - WORLD["borderTiles"]:
                     key = f"{x},{y}"
                     action = message.get("action")
-                    plot = room["plots"].get(key, {"x": x, "y": y})
-                    if action == "hoe":
-                        plot["tilled"] = not plot.get("tilled", False)
-                        if not plot["tilled"]:
-                            plot.pop("watered", None)
-                            plot.pop("seed", None)
-                    elif action == "water" and plot.get("tilled"):
-                        plot["watered"] = True
-                    elif action == "seed" and plot.get("tilled"):
-                        plot["seed"] = "turnip"
+                    plot = dict(room["plots"].get(key, {"x": x, "y": y}))
+                    inventory = None
+                    feedback = ""
+                    try:
+                        if action == "hoe":
+                            if plot.get("seed"):
+                                raise InventoryError("这里已经种下作物，请成熟后用收获工具采收")
+                            plot["tilled"] = not plot.get("tilled", False)
+                            if not plot["tilled"]:
+                                plot.pop("watered", None)
+                            feedback = "开垦了一块土地" if plot["tilled"] else "土地恢复原样"
+                        elif action in ("water", "seed", "harvest"):
+                            if not plot.get("tilled"):
+                                raise InventoryError("先用锄头开垦土地")
+                            if action == "water":
+                                plot["watered"] = True
+                                if plot.get("seed") and not plot.get("maturesAt"):
+                                    plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
+                                feedback = "作物喝饱水啦"
+                            elif action == "seed":
+                                if plot.get("seed"):
+                                    raise InventoryError("这块土地已经播种了")
+                                inventory = user_inventory(player["userId"], "turnip_seed", -1)
+                                plot["seed"] = "turnip"
+                                if plot.get("watered"):
+                                    plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
+                                feedback = "播下了 1 颗芜菁种子"
+                            else:
+                                if not plot.get("seed"):
+                                    raise InventoryError("这里没有可以收获的作物")
+                                if not plot.get("maturesAt"):
+                                    raise InventoryError("先给作物浇水，它才能长大")
+                                if time.time() * 1000 < plot["maturesAt"]:
+                                    raise InventoryError("作物还没成熟，请稍等片刻")
+                                inventory = user_inventory(player["userId"], "turnip", 1)
+                                for field in ("seed", "watered", "maturesAt"):
+                                    plot.pop(field, None)
+                                feedback = "收获了 1 个芜菁，已放入背包"
+                        else:
+                            continue
+                    except InventoryError as error:
+                        await socket.send_json({"type": "action_result", "message": str(error)})
+                        continue
+                    # Commit the plot before yielding, so another tab cannot harvest twice.
                     room["plots"][key] = plot
-                    await broadcast(room_id, {"type": "plot", "plot": plot})
+                    await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player_id, "message": feedback})
+                    if inventory is not None:
+                        await sync_inventory(player["userId"])
             elif kind == "reset":
                 room["plots"].clear()
                 await broadcast(room_id, public_state(room_id))
