@@ -1,0 +1,168 @@
+"""Real HTTP/WebSocket tests for map validation, persistence and publication."""
+import copy
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from websockets.sync.client import connect
+
+
+class MapIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.storage = tempfile.TemporaryDirectory(prefix="little-acre-map-")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            cls.port = listener.getsockname()[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.start_server()
+
+    @classmethod
+    def start_server(cls):
+        env = os.environ.copy()
+        env.pop("POSTGRES_HOST", None)
+        env["SQLITE_PATH"] = str(Path(cls.storage.name) / "test.sqlite3")
+        cls.server = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(cls.port)],
+            cwd=Path(__file__).resolve().parents[1], env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        for _ in range(100):
+            try:
+                with urlopen(cls.base + "/api/map", timeout=1):
+                    return
+            except (URLError, OSError):
+                if cls.server.poll() is not None:
+                    break
+                time.sleep(.1)
+        cls.server.terminate()
+        cls.server.wait(timeout=5)
+        raise RuntimeError("Map test server did not start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(timeout=5)
+        cls.storage.cleanup()
+
+    def api(self, method="GET", path="/api/map", body=None):
+        request = Request(self.base + path, method=method,
+                          data=None if body is None else json.dumps(body).encode(),
+                          headers={"Content-Type": "application/json"})
+        try:
+            response = urlopen(request, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, json.load(response)
+
+    def save(self, snapshot, document=None):
+        return self.api("PUT", "/api/admin/map", {
+            "map": document if document is not None else snapshot["map"],
+            "expectedRevision": snapshot["revision"],
+        })
+
+    def receive_map(self, client):
+        for _ in range(10):
+            message = json.loads(client.recv(timeout=3))
+            if message["type"] == "map":
+                return message
+        self.fail("Map update was not broadcast")
+
+    def test_editor_routes_and_map_contract(self):
+        status, data = self.api()
+        self.assertEqual(status, 200)
+        self.assertEqual((data["map"]["width"], data["map"]["height"]), (72, 48))
+        self.assertEqual(data["map"]["borderTiles"], 1)
+        self.assertTrue(data["map"]["terrain"])
+        self.assertTrue(data["map"]["objects"])
+        for path in ("/editor", "/editor.html"):
+            with urlopen(self.base + path, timeout=3) as response:
+                page = response.read().decode()
+                self.assertIn("地图工坊", page)
+                self.assertIn("map-editor", page)
+
+    def test_save_broadcasts_to_players_npcs_and_new_connections(self):
+        before = self.api()[1]
+        document = copy.deepcopy(before["map"])
+        document["name"] = "测试地图发布"
+        document["terrain"] = [cell for cell in document["terrain"] if (cell["x"], cell["y"]) != (68, 42)]
+        document["terrain"].append({"x": 68, "y": 42, "type": "water"})
+        room = "map-" + uuid.uuid4().hex[:8]
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=map-test", proxy=None) as player:
+            welcome = json.loads(player.recv(timeout=3))
+            self.assertEqual(welcome["map"], before["map"])
+            with connect(f"ws://127.0.0.1:{self.port}/ws/npc/{room}?npc_id=map-scout&name=Scout&character=xinghe", proxy=None) as npc:
+                self.assertEqual(json.loads(npc.recv(timeout=3))["map"], before["map"])
+                status, saved = self.save(before, document)
+                self.assertEqual(status, 200)
+                self.assertEqual(saved["revision"], before["revision"] + 1)
+                self.assertEqual(self.receive_map(player)["map"], document)
+                self.assertEqual(self.receive_map(npc)["revision"], saved["revision"])
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=new-map-test", proxy=None) as player:
+            self.assertEqual(json.loads(player.recv(timeout=3))["map"], document)
+        self.assertEqual(self.api()[1]["map"], document)
+
+    def test_concurrent_saves_never_silently_overwrite(self):
+        before = self.api()[1]
+        a = copy.deepcopy(before["map"])
+        b = copy.deepcopy(before["map"])
+        a["name"], b["name"] = "编辑器一", "编辑器二"
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(lambda doc: self.save(before, doc), (a, b)))
+        self.assertEqual(sorted(status for status, _ in results), [200, 409])
+        saved = next(body for status, body in results if status == 200)
+        self.assertEqual(self.api()[1]["map"], saved["map"])
+
+    def test_invalid_maps_are_rejected_without_changing_saved_map(self):
+        before = self.api()[1]
+        invalid = []
+        def altered(field, value):
+            document = copy.deepcopy(before["map"])
+            document[field] = value
+            invalid.append(document)
+        altered("width", 73)
+        altered("borderTiles", 0)
+        altered("name", "  ")
+        altered("unknown", True)
+        altered("terrain", [{"x": 0, "y": 5, "type": "path"}])
+        altered("terrain", [{"x": 70, "y": 47, "type": "water"}])
+        altered("terrain", [{"x": 1.5, "y": 5, "type": "path"}])
+        altered("terrain", [{"x": 5, "y": 5, "type": "grass"}])
+        altered("terrain", [{"x": 5, "y": 5, "type": "path"}] * 2)
+        altered("objects", [{"id": "test", "type": "not-an-asset", "x": 5, "y": 5}])
+        altered("objects", [{"id": "test", "type": "cottage", "x": 71, "y": 5}])
+        altered("objects", [{"id": "test", "type": "cottage", "x": float("nan"), "y": 5}])
+        altered("objects", [{"id": "test", "type": "cottage", "x": float("inf"), "y": 5}])
+        altered("objects", [{"id": "test", "type": "cottage", "x": 5, "y": 5}] * 2)
+        for index, document in enumerate(invalid):
+            with self.subTest(index=index):
+                self.assertEqual(self.save(before, document)[0], 422)
+        self.assertEqual(self.api()[1], before)
+        self.assertEqual(self.api("PUT", "/api/admin/map", {"map": before["map"], "expectedRevision": -1})[0], 422)
+
+    def test_saved_map_survives_backend_restart(self):
+        before = self.api()[1]
+        document = copy.deepcopy(before["map"])
+        document["name"] = "重启后保留的农场"
+        document["objects"].append({"id": "persistent-test", "type": "tree-apple", "x": 60.5, "y": 40.5})
+        status, saved = self.save(before, document)
+        self.assertEqual(status, 200)
+        self.server.terminate()
+        self.server.wait(timeout=5)
+        self.start_server()
+        self.assertEqual(self.api()[1], saved)
+
+
+if __name__ == "__main__":
+    unittest.main()

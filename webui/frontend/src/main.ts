@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import './style.css';
 import farmAtlasUrl from './assets/farm-atlas.png';
 import farmAtlasDataUrl from './assets/farm-atlas.json?url';
-import assemblies from './assets/assemblies.json';
+import { MapRenderer } from './map-renderer';
+import { DEFAULT_MAP, type MapDocument } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
 
 type Tool = 'hoe' | 'water' | 'seed';
@@ -27,6 +28,7 @@ let userId = new URLSearchParams(location.search).get('user_id')?.trim() ?? '';
 let reconnectAllowed = true;
 let userName = '你';
 let sceneRef: FarmScene | undefined;
+let currentMap: MapDocument = DEFAULT_MAP;
 let toastTimer = 0;
 
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
@@ -73,6 +75,9 @@ function connect() {
       document.querySelector('.connection')?.classList.remove('online');
       notify(connectionLabel.textContent);
       return;
+    }
+    if (data.type === 'map' || data.type === 'welcome') {
+      if (data.map) { currentMap = data.map; sceneRef?.setMap(currentMap); }
     }
     if (data.type === 'welcome') {
       playerId = data.playerId;
@@ -131,6 +136,7 @@ class FarmScene extends Phaser.Scene {
   private facing = 'down';
   private moving = false;
   private tick = 0;
+  private mapRenderer!: MapRenderer;
 
   constructor() { super('farm'); }
 
@@ -142,9 +148,8 @@ class FarmScene extends Phaser.Scene {
   create() {
     sceneRef = this;
     this.cameras.main.setBackgroundColor('#78a957');
-    this.drawWorld();
-    this.drawFarmObjects();
-    this.drawBoundary();
+    this.mapRenderer = new MapRenderer(this, currentMap);
+    this.setMap(currentMap);
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.on('keydown-SPACE', () => this.useTool());
@@ -176,116 +181,9 @@ class FarmScene extends Phaser.Scene {
     return this.add.image(x, y, 'farm', frame).setOrigin(originX, originY).setDepth(depth);
   }
 
-  private assemble(name: keyof typeof assemblies, x: number, y: number) {
-    const object = assemblies[name];
-    const group = this.add.container(x, y).setDepth(y);
-    for (const tile of object.tiles) {
-      group.add(this.add.image(tile.x - object.width / 2, tile.y - object.height + 8, 'farm', tile.name).setOrigin(0));
-    }
-    return group;
-  }
-
-  private drawWorld() {
-    const hash = (x: number, y: number) => Math.abs((x * 374761393 + y * 668265263) ^ ((x + y) * 1274126177));
-    // Decorative meadow extends past the playable map so full-screen integer zoom
-    // never stretches pixels or exposes a blank border on wider viewports.
-    for (let y = -8; y < ROWS + 8; y++) {
-      for (let x = -8; x < COLS + 8; x++) {
-        this.sprite('grass-' + hash(x, y) % 8, x * TILE, y * TILE, -10, 0, 0);
-      }
-    }
-    const paths = new Set<string>();
-    for (let x = BORDER_TILES; x < COLS - BORDER_TILES; x++) {
-      paths.add(x + ',5'); paths.add(x + ',6');
-    }
-    for (let y = 3; y <= 4; y++) for (let x = 3; x <= 4; x++) paths.add(x + ',' + y);
-    for (let y = 7; y <= 9; y++) paths.add('8,' + y);
-    // Connect the southern meadow and eastern grove to the original farm path.
-    for (let y = 7; y < ROWS - 2; y++) {
-      paths.add('22,' + y); paths.add('23,' + y);
-    }
-    for (let x = 8; x <= 58; x++) paths.add(x + ',17');
-    for (let y = 7; y <= 36; y++) paths.add('49,' + y);
-    for (let x = 23; x <= 62; x++) paths.add(x + ',32');
-    const water = new Set(['14,7','15,7','13,8','14,8','15,8','16,8','13,9','14,9','15,9','16,9','14,10','15,10']);
-    for (const [kind, cells] of [['path', paths], ['water', water]] as const) {
-      for (const key of cells) {
-        const [x, y] = key.split(',').map(Number);
-        const mask = Number(cells.has(x + ',' + (y - 1))) + Number(cells.has((x + 1) + ',' + y)) * 2
-          + Number(cells.has(x + ',' + (y + 1))) * 4 + Number(cells.has((x - 1) + ',' + y)) * 8;
-        this.sprite(kind + '-' + mask, x * TILE, y * TILE, -5, 0, 0);
-      }
-    }
-    for (const [x, y] of [[14.3, 8.2], [15.5, 9.6]]) {
-      const ripple = this.sprite('ripples', x * TILE, y * TILE, -3);
-      this.tweens.add({ targets: ripple, alpha: 0.35, x: ripple.x + 3, duration: 2400, yoyo: true, repeat: -1 });
-    }
-    this.sprite('lily', 15.5 * TILE, 8.5 * TILE, -2);
-  }
-
-  private drawFarmObjects() {
-    this.assemble('cottage', 3.4 * TILE, 4.6 * TILE);
-    for (const [x, y, apple] of [[0.6, 3.8, 0], [6.4, 2.4, 1], [10.7, 1.5, 0], [15.6, 2.4, 1], [17.5, 4.6, 0], [1.1, 10.3, 0], [4.3, 12.0, 1], [11.2, 12.3, 0], [18.0, 10.8, 0]]) {
-      this.assemble(apple ? 'tree-apple' : 'tree-oak', x * TILE, y * TILE);
-    }
-    // Leave broad clearings for farming; trees mark the new edges and grove.
-    for (const [x, y, apple] of [
-      [21.5, 2.8, 1], [27.2, 3.4, 0], [32.5, 2.6, 1], [35.0, 4.5, 0],
-      [27.5, 10.4, 1], [32.7, 11.6, 0], [35.2, 15.4, 0],
-      [1.2, 16.5, 0], [3.8, 22.8, 1], [11.4, 23.2, 0],
-      [18.2, 22.7, 1], [27.8, 22.9, 0], [33.7, 22.5, 1],
-    ]) {
-      this.assemble(apple ? 'tree-apple' : 'tree-oak', x * TILE, y * TILE);
-    }
-    // Lightly populate the new meadows while leaving the paths and clearings open.
-    for (let y = 10; y < ROWS - 3; y += 7) {
-      for (let x = 28; x < COLS - 3; x += 8) {
-        if (x < 36 && y < 24) continue;
-        if (Math.abs(x - 49) < 3 || Math.abs(y - 17) < 2 || Math.abs(y - 32) < 2) continue;
-        this.assemble((x + y) % 3 ? 'tree-oak' : 'tree-apple', (x + .5) * TILE, (y + .4) * TILE);
-        this.sprite('bush', (x + 1.6) * TILE, (y + .9) * TILE, (y + .9) * TILE, .5, 1);
-        this.sprite('daisies', (x - 1.4) * TILE, (y + 1.5) * TILE, (y + 1.5) * TILE, .5, 1);
-      }
-    }
-    const props: [string, number, number][] = [
-      ['barrel', 1.55, 4.65], ['mailbox', 5.5, 4.7], ['crate', 6.3, 4.75], ['sign', 7.5, 5.1],
-      ['sunflowers', 1.5, 4.7], ['sunflowers', 10.8, 3.8], ['sunflowers', 11.6, 3.9],
-      ['scarecrow', 10.8, 9.5], ['log', 2.8, 9.7], ['rock', 4.2, 8.8], ['rock', 12.4, 10.4],
-      ['bush', 0.6, 7.8], ['bush', 16.9, 2.9], ['mushrooms', 1.7, 9.8], ['mushrooms', 6.8, 2.5],
-      ['reeds', 13.0, 8.9], ['reeds', 16.9, 10.1], ['bush', 16.7, 10.9],
-    ];
-    for (let x = 6.8; x <= 10.8; x++) props.push(['fence', x, 4.65]);
-    for (let x = 6.0; x <= 10.0; x++) props.push(['fence', x, 11.2]);
-    for (const [x, y] of [[6.3,3.5],[9.2,2.8],[10.3,3.6],[11.7,4.7],[3.5,8.8],[5.2,10.4],[11.8,9.8],[12,7.5],[16.7,7.4],[1.2,7.5]]) {
-      props.push(['daisies', x, y], ['tuft', x + .35, y + .55]);
-    }
-    for (const [x, y] of [[20,3.8],[29,7.8],[33,13.8],[5,15],[14,15.2],[10,20.5],[26,19.5],[31,21]]) {
-      props.push(['daisies', x, y], ['tuft', x + .6, y + .5]);
-    }
-    props.push(['sign', 21.3, 7.5], ['bush', 29.5, 12.5], ['bush', 2, 20],
-      ['rock', 34, 17], ['log', 5.5, 21.5], ['mushrooms', 28.5, 11]);
-    for (const [name, x, y] of props) this.sprite(name, x * TILE, y * TILE, y * TILE, .5, 1);
-  }
-
-  private drawBoundary() {
-    // Use non-overlapping side segments. The last segment stops at the top
-    // of the southern corner artwork, before it can cover the corner post.
-    for (let y = 1; y < ROWS - 1; y++) {
-      for (const x of [0, COLS - 1]) {
-        this.add.image(x * TILE, (y + 1) * TILE, 'wood-wall', 2)
-          .setOrigin(0, 1).setCrop(0, 16, TILE, y === ROWS - 2 ? 16 : TILE)
-          .setDepth((y + 1) * TILE);
-      }
-    }
-    for (let x = 0; x < COLS; x++) {
-      for (const y of [0, ROWS - 1]) {
-        // Dedicated NW/NE/SW/SE caps end the horizontal boards at the post.
-        const corner = x === 0 ? (y === 0 ? 3 : 5)
-          : x === COLS - 1 ? (y === 0 ? 4 : 6) : x % 2;
-        this.add.image(x * TILE, (y + 1) * TILE, 'wood-wall', corner)
-          .setOrigin(0, 1).setDepth((y + 1) * TILE + 1);
-      }
-    }
+  setMap(map: MapDocument) {
+    this.mapRenderer?.sync(map);
+    document.querySelector('.panel-heading h1')!.textContent = map.name;
   }
 
   private makeActor(id: string, x: number, y: number, color: string, local = false, character?: string) {

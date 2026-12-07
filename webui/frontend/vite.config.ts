@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         game: resolve(__dirname, 'index.html'),
         admin: resolve(__dirname, 'admin.html'),
+        editor: resolve(__dirname, 'editor.html'),
       },
     },
   },

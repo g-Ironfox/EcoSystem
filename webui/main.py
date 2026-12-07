@@ -12,10 +12,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from map_data import DEFAULT_MAP, MapSave
 
 app = FastAPI(title="Little Acre", version="0.1.0")
 WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
@@ -74,6 +78,14 @@ def initialize_database() -> None:
             created_at TEXT NOT NULL,
             last_seen TEXT NOT NULL
         )""")
+        execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
+            map_id TEXT PRIMARY KEY,
+            body TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
+                ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
 
 @app.on_event("startup")
@@ -152,6 +164,43 @@ async def health() -> dict[str, str]:
 @app.get("/api/world")
 async def world() -> dict[str, Any]:
     return {**WORLD, "roomId": "meadow"}
+
+
+def load_map() -> dict[str, Any]:
+    with db_session() as connection:
+        row = execute(connection, "SELECT body, revision, updated_at FROM game_maps WHERE map_id = %s", ("main",)).fetchone()
+    return {"map": json.loads(row["body"]), "revision": row["revision"], "updatedAt": row["updated_at"]}
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/admin/map":
+        # Non-finite JSON inputs must still produce a JSON-serializable 422.
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": item["loc"], "type": item["type"], "msg": item["msg"]}
+            for item in error.errors()
+        ]})
+    return await request_validation_exception_handler(request, error)
+
+
+@app.get("/api/map")
+async def read_map() -> dict[str, Any]:
+    return load_map()
+
+
+@app.put("/api/admin/map")
+async def save_map(body: MapSave) -> dict[str, Any]:
+    document = body.map.model_dump()
+    now = utc_now()
+    with db_session() as connection:
+        result = execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s AND revision = %s",
+                         (json.dumps(document, ensure_ascii=False), now, "main", body.expectedRevision))
+        if result.rowcount != 1:
+            raise HTTPException(409, "地图已被其他编辑器更新，请先导出草稿备份，再重新载入最新地图。")
+    saved = {"map": document, "revision": body.expectedRevision + 1, "updatedAt": now}
+    for room_id in tuple(rooms):
+        await broadcast(room_id, {"type": "map", **saved})
+    return saved
 
 
 @app.get("/api/admin/users")
@@ -261,7 +310,7 @@ async def serve_actor(socket: WebSocket, room_id: str, player: dict[str, Any]) -
     try:
         await socket.send_json({
             "type": "welcome", "playerId": player_id, "userId": player["userId"],
-            "displayName": player["name"], "world": WORLD, "player": player,
+            "displayName": player["name"], "world": WORLD, "player": player, **load_map(),
         })
         # Subscribe only after welcome, even when several controllers join together.
         room["sockets"].add(socket)
@@ -369,8 +418,8 @@ if frontend_dist.exists():
 
     @app.get("/{path:path}")
     async def frontend(path: str):
-        if path == "admin":
-            return FileResponse(frontend_dist / "admin.html")
+        if path in ("admin", "editor"):
+            return FileResponse(frontend_dist / f"{path}.html")
         candidate = frontend_dist / path
         if path and candidate.is_file() and frontend_dist in candidate.resolve().parents:
             return FileResponse(candidate)

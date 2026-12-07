@@ -64,13 +64,27 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 木墙素材源文件为 `webui/art/generate_wood_wall.py`，运行 `python webui/art/generate_wood_wall.py` 可重新生成素材。
 
+## 地图编辑器
+
+访问 `/editor.html`（也支持 `/editor`），或从游戏页、用户后台进入「地图编辑器」。编辑器与游戏共用同一套地形、木墙和物件素材。
+
+- 地图固定为 72×48 格，外圈木墙锁定；在内侧绘制草地、小路、水域，可选 1、3、5 格画笔。
+- 素材栏可放置农舍、树木及装饰等 19 种物件。物件按整个占地的左上角吸附网格；选择工具可拖动、修改左上角坐标、复制或删除，整个物件保持在墙内。
+- 滚轮缩放，空格或平移工具拖动画布；支持网格开关、全图适配和小地图导航。
+- 支持撤销/重做、JSON 导入导出、本机草稿恢复。点击「保存地图」后写入数据库，并立即同步给已连接的游戏页面；编辑草稿不会直接更新游戏。
+- 快捷键：`B` 画笔、`V` 选择、`E` 橡皮、`H` 平移、`G` 网格、`Ctrl+Z` 撤销、`Ctrl+Shift+Z` / `Ctrl+Y` 重做、`Ctrl+S` 保存。
+
+地图通过 `GET /api/map` 读取，`PUT /api/admin/map` 保存。保存请求包含 `map` 与读取到的 `expectedRevision`；版本冲突返回 409 并保留当前草稿，可先导出备份后重新载入。编辑器沿用现有管理接口的可信本地访问方式。
+
+地图 JSON 第 1 版包含 `name`、`width`、`height`、`tileSize`、`borderTiles`、`terrain` 和 `objects`。地形使用整数格坐标，物件保存渲染锚点坐标（建筑底部中心、普通物件底部中心、水景中心）；编辑器自动把左上角网格坐标换算成这些锚点，因此 JSON 中物件坐标可能为小数。素材目录和初始地图分别位于 `webui/frontend/src/assets/map-catalog.json` 与 `default-map.json`。
+
 ## 数据存储
 
 配置 `POSTGRES_HOST` 时使用 PostgreSQL，并读取 `POSTGRES_PORT`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`。Docker Compose 已配置该方式。
 
 没有配置 `POSTGRES_HOST` 时使用 SQLite，默认路径为容器内 `/app/data/users.sqlite3`，可通过 `SQLITE_PATH` 覆盖。Compose 将该目录映射到项目根目录的 `data/sqlite`。服务启动时自动创建表。
 
-用户资料持久化；当前地图、耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
+用户资料和编辑器保存的静态地图持久化于数据库，重启后保留；运行时耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
 
 ## 构建与检查
 
@@ -86,7 +100,7 @@ docker compose build webui
 docker compose -f docker-compose.yml -f docker-compose.dev.yml exec webui python -m unittest discover -s tests -v
 ```
 
-测试使用临时 SQLite 数据库和独立服务，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试不覆盖真实 PostgreSQL 实例。
+测试使用临时 SQLite 数据库和独立服务，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，不覆盖真实 PostgreSQL 实例。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
 ## 像素素材
 
 游戏采用原创 32×32 田园像素资源。图鉴：`/art/index.html`；完整素材包：`/art/little-acre-32px.zip`。513 个素材帧，包括 12 位 NPC、地形自动拼接、四配色四方向玩家农夫、作物、物件和 UI 图标。较大的木屋与树木使用 32×32 小块拼装。像素采样工具：`/tools/pixel-grid-tool.html`，支持网格对齐、面积平均与量化主色采样、误差可视化及结果导出。

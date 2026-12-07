@@ -1,0 +1,78 @@
+{
+  "cottage": {
+    "name": "农舍",
+    "group": "建筑"
+  },
+  "tree-oak": {
+    "name": "橡树",
+    "group": "自然"
+  },
+  "tree-apple": {
+    "name": "苹果树",
+    "group": "自然"
+  },
+  "bush": {
+    "name": "灌木",
+    "group": "自然"
+  },
+  "daisies": {
+    "name": "雏菊",
+    "group": "自然"
+  },
+  "sunflowers": {
+    "name": "向日葵",
+    "group": "自然"
+  },
+  "tuft": {
+    "name": "草簇",
+    "group": "自然"
+  },
+  "mushrooms": {
+    "name": "蘑菇",
+    "group": "自然"
+  },
+  "reeds": {
+    "name": "芦苇",
+    "group": "自然"
+  },
+  "rock": {
+    "name": "石头",
+    "group": "自然"
+  },
+  "log": {
+    "name": "原木",
+    "group": "自然"
+  },
+  "fence": {
+    "name": "木栅栏",
+    "group": "建筑"
+  },
+  "scarecrow": {
+    "name": "稻草人",
+    "group": "装饰"
+  },
+  "barrel": {
+    "name": "木桶",
+    "group": "装饰"
+  },
+  "crate": {
+    "name": "木箱",
+    "group": "装饰"
+  },
+  "mailbox": {
+    "name": "信箱",
+    "group": "装饰"
+  },
+  "sign": {
+    "name": "路牌",
+    "group": "装饰"
+  },
+  "lily": {
+    "name": "睡莲",
+    "group": "水景"
+  },
+  "ripples": {
+    "name": "水波",
+    "group": "水景"
+  }
+}

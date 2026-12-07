@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f7f3e8" />
+  <title>地图工坊 · Little Acre</title>
+</head>
+<body>
+  <div class="editor-app">
+    <header class="editor-header">
+      <a class="editor-brand" href="/"><img src="/src/assets/icon-flower.png" alt="" /><span>Little Acre<small>地图工坊</small></span></a>
+      <div class="document-state"><span id="dirty-dot"></span><span id="save-state" role="status">正在载入地图…</span><span id="revision-label"></span></div>
+      <nav class="header-actions" aria-label="文件操作">
+        <button id="import-map">导入 JSON</button><button id="export-map">导出</button>
+        <a href="/" target="_blank" rel="noopener">进入农场 ↗</a>
+        <button id="save-map" class="primary" disabled>保存到游戏 <kbd>Ctrl S</kbd></button>
+      </nav>
+    </header>
+    <aside class="material-panel">
+      <div class="panel-title"><span class="eyebrow">BUILD YOUR LITTLE WORLD</span><h1>布置一片新风景</h1><p>选一块地形，或一件心仪的小物。</p></div>
+      <section class="material-section"><div class="section-title"><h2>地形画笔</h2><span>拖动绘制</span></div>
+        <div class="terrain-list" id="terrain-palette">
+          <button class="material active" data-terrain="grass"><canvas width="64" height="64" data-frame="grass-0"></canvas><span>草地</span></button>
+          <button class="material" data-terrain="path"><canvas width="64" height="64" data-frame="path-15"></canvas><span>小路</span></button>
+          <button class="material" data-terrain="water"><canvas width="64" height="64" data-frame="water-15"></canvas><span>水域</span></button>
+        </div>
+        <label class="brush-label" for="brush-size">笔刷大小 <output id="brush-label">1 × 1 格</output></label>
+        <input id="brush-size" type="range" min="1" max="5" step="2" value="1" />
+      </section>
+      <section class="material-section object-section"><div class="section-title"><h2>物件素材</h2><span id="asset-count"></span></div>
+        <div class="category-tabs" id="category-tabs" aria-label="物件分类"><button class="active" data-category="全部">全部</button><button data-category="自然">自然</button><button data-category="建筑">建筑</button><button data-category="装饰">装饰</button><button data-category="水景">水景</button></div>
+        <div id="object-palette" class="object-palette" aria-label="可放置物件"></div>
+      </section>
+      <div class="panel-foot"><span>✦</span><p>地形会自动衔接。物件按占地吸附网格，选中后可整格拖动。</p></div>
+    </aside>
+    <main class="workspace" aria-label="地图编辑画布">
+      <div class="canvas-toolbar">
+        <div class="tool-group" role="group" aria-label="编辑工具">
+          <button data-mode="terrain" class="active" title="画笔 B" aria-label="画笔 B">▧ <span>画笔</span><kbd>B</kbd></button>
+          <button data-mode="select" title="选择和移动 V" aria-label="选择和移动 V">↖ <span>选择</span><kbd>V</kbd></button>
+          <button data-mode="erase" title="橡皮 E" aria-label="橡皮 E">◇ <span>橡皮</span><kbd>E</kbd></button>
+          <button data-mode="pan" title="平移 H，或按住空格拖动" aria-label="平移 H">✥ <span>平移</span><kbd>H</kbd></button>
+        </div>
+        <div class="tool-group"><button id="undo" title="撤销 Ctrl Z" aria-label="撤销" disabled>↶</button><button id="redo" title="重做 Ctrl Shift Z" aria-label="重做" disabled>↷</button><span class="toolbar-divider"></span><button id="toggle-grid" class="active" title="网格 G" aria-label="切换网格" aria-pressed="true">⊞</button></div>
+      </div>
+      <div id="map-editor"></div>
+      <div class="draft-banner" id="draft-banner" hidden><span id="draft-message"></span><button id="restore-draft">恢复草稿</button><button id="dismiss-draft" aria-label="关闭草稿提示">×</button></div>
+      <div id="editor-toast" class="editor-toast" role="status" aria-live="polite"></div>
+      <div class="canvas-bottom"><span id="current-tool">草地画笔 · 拖动绘制</span><div class="zoom-control"><button id="zoom-out" aria-label="缩小">−</button><output id="zoom-label">100%</output><button id="zoom-in" aria-label="放大">＋</button><button id="fit-map">适应全图</button></div></div>
+    </main>
+    <aside class="inspector-panel">
+      <section><div class="section-title"><h2>地图总览</h2><span class="live-dot">与游戏同步</span></div><canvas id="mini-map" width="432" height="288" aria-label="点击小地图定位"></canvas><p class="subtle">点击总览可跳转到对应位置</p></section>
+      <section><div class="section-title"><h2>地图信息</h2><span class="size-badge">72 × 48</span></div><label class="field-label">地图名称<input id="map-name" maxlength="40" placeholder="给农场起个名字" /></label>
+        <div class="map-stats"><div><strong id="terrain-count">—</strong><span>已绘地形</span></div><div><strong id="object-count">—</strong><span>场景物件</span></div></div>
+        <div class="boundary-note"><span>▥</span><p>四周木板墙自动保留<br><small>墙内 70 × 46 格可编辑</small></p></div>
+      </section>
+      <section id="selection-panel"><div class="section-title"><h2>当前选择</h2><span id="selection-name">未选择</span></div>
+        <div id="selection-empty" class="selection-empty">按 <kbd>V</kbd>，点击一个物件<br>调整位置或复制到别处。</div>
+        <div id="selection-fields" hidden><p id="selection-footprint" class="selection-empty"></p><div class="position-fields"><label>左上角 X<input id="selected-x" type="number" step="1" min="1" max="70.99" /></label><label>左上角 Y<input id="selected-y" type="number" step="1" min="1" max="46.99" /></label></div><div class="selection-actions"><button id="duplicate-object">复制物件</button><button id="delete-object" class="danger">删除</button></div></div>
+      </section>
+      <section class="editor-help"><h2>顺手的小操作</h2><p><kbd>滚轮</kbd><span>缩放画布</span></p><p><kbd>空格 + 拖动</kbd><span>临时平移</span></p><p><kbd>Ctrl Z / Shift Z</kbd><span>撤销 / 重做</span></p><p><kbd>Delete</kbd><span>删除选中物件</span></p><button id="reload-map" class="text-button">重新载入已保存地图 ↻</button><p class="save-hint">修改会暂存为本机草稿。点击「保存到游戏」后才会更新农场。</p></section>
+    </aside>
+    <footer class="editor-footer"><span><i></i> <span id="footer-message">正在准备素材</span></span><span id="cursor-position">X — · Y —</span><span>32 px / 格 <b>·</b> 木墙边界已锁定</span></footer>
+  </div>
+  <input type="file" id="import-file" accept=".json,application/json" hidden />
+  <script type="module" src="/src/editor.ts"></script>
+</body>
+</html>
