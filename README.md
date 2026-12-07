@@ -90,7 +90,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 玩家和 NPC 都是 `users` 中的普通用户：`user_id`、`display_name`、`skin_id`、`active`、`created_at`、`last_seen`。背包统一通过 `user_inventories.user_id` 关联。服务端没有 `kind=npc`、专用 NPC 身份或专用游戏权限；NPC 服务只是操作普通用户的程序客户端。
 
-同一用户在同一房间对应一个角色，角色 `id` 等于 `user_id`；每个 WebSocket 有独立的 `connectionId`。允许多个页面或程序共同连接，最新的动作更新共用位置，关闭其中一个连接不会移除其他连接使用的角色。用户在不同房间的位置独立，背包共享。
+同一用户在同一房间对应一个角色，角色 `id` 等于 `user_id`；同一角色同时只允许一条 WebSocket 连接，重复连接会收到 `User already connected` 错误并以关闭码 `1008` 拒绝。原连接断开后即可重新连接。用户在不同房间的位置独立，背包共享。
 
 皮肤是独立的 `skin_id`，可供任何用户选择。`GET /api/skins` 返回 4 款农夫和 12 款住民皮肤；皮肤目录在 `webui/frontend/src/assets/skins.json`，其中配置素材前缀、文字高度和固定朝向。管理后台可直接更换任何角色的皮肤，在线页面立即同步。十二位住民只在数据库缺少记录时初始化，不覆盖已有名称、皮肤或启用状态。
 
@@ -139,7 +139,7 @@ docker compose build webui
 docker compose -f docker-compose.yml -f docker-compose.dev.yml exec webui python -m unittest discover -s tests -v
 ```
 
-测试使用真实 PostgreSQL 中独立的随机 schema 和独立服务，结束后只清理这些测试 schema，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，以及背包堆叠、播种消耗、成熟收获、容量不足、多页面同步与背包重启持久化，同时覆盖旧表升级、用户与 NPC 共用 API、在线换肤及多连接共用角色。运行全部后端测试：`docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps webui python -m unittest discover -s tests -v`。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
+测试使用真实 PostgreSQL 中独立的随机 schema 和独立服务，结束后只清理这些测试 schema，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，以及背包堆叠、播种消耗、成熟收获、容量不足、多页面连接冲突与背包重启持久化，同时覆盖旧表升级、用户与 NPC 共用 API、在线换肤及重复连接拒绝。运行全部后端测试：`docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps webui python -m unittest discover -s tests -v`。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
 ## 像素素材
 
 游戏采用原创 32×32 田园像素资源。图鉴：`/art/index.html`；完整素材包：`/art/little-acre-32px.zip`。513 个素材帧，包括 12 位 NPC、地形自动拼接、四配色四方向玩家农夫、作物、物件和 UI 图标。较大的木屋与树木使用 32×32 小块拼装。像素采样工具：`/tools/pixel-grid-tool.html`，支持网格对齐、面积平均与量化主色采样、误差可视化及结果导出。

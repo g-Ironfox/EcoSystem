@@ -15,6 +15,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -97,10 +98,13 @@ class NpcIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(welcome["inventory"])
             self.assertIn("skinId", welcome["player"])
             self.receive_until(npc, lambda m: m["type"] == "state")
-            # Another client observes the same identity, rather than a second actor.
+            # A second connection for the active identity is rejected.
             with self.npc() as duplicate:
-                self.assertEqual(json.loads(duplicate.recv(timeout=3))["playerId"], "test-one")
-                self.assertEqual(len(json.loads(duplicate.recv(timeout=3))["players"]), 1)
+                rejection = json.loads(duplicate.recv(timeout=3))
+                self.assertEqual(rejection, {"type": "error", "message": "User already connected"})
+                with self.assertRaises(ConnectionClosed) as closed:
+                    duplicate.recv(timeout=3)
+                self.assertEqual(closed.exception.rcvd.code, 1008)
             for payload in ('{', '[]', '{"type":"move","x":"bad"}', '{"type":"move","x":NaN}'):
                 npc.send(payload)
             for action in ("hoe", "seed"):

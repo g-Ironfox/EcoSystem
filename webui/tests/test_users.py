@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 from test_support import PostgresTestDatabase
 
@@ -232,23 +233,23 @@ class UserIntegrationTests(unittest.TestCase):
             self.assertEqual(self.api_as("GET", path)[0], 403)
         self.assertEqual(self.api_as("POST", "/api/me/actions", {"type": "reset"})[0], 403)
 
-    def test_multiple_connections_share_one_actor_and_disconnect_independently(self):
+    def test_duplicate_connection_is_rejected_and_identity_can_reconnect_after_disconnect(self):
         with self.socket() as first:
             welcome = json.loads(first.recv(timeout=3))
             self.receive_type(first, "state")
             with self.socket() as second:
-                other = json.loads(second.recv(timeout=3))
-                self.assertEqual(other["playerId"], welcome["playerId"])
-                self.assertNotEqual(other["connectionId"], welcome["connectionId"])
-                state = self.receive_type(second, "state")
-                self.assertEqual(sum(p["userId"] == self.user_id for p in state["players"].values()), 1)
-            # First connection remains valid after the other tab closes.
+                rejection = json.loads(second.recv(timeout=3))
+                self.assertEqual(rejection, {"type": "error", "message": "User already connected"})
+                with self.assertRaises(ConnectionClosed) as closed:
+                    second.recv(timeout=3)
+                self.assertEqual(closed.exception.rcvd.code, 1008)
+            # The rejected attempt does not affect the existing connection.
             first.send(json.dumps({"type": "move", "x": 450, "y": 320}))
             self.assertEqual(self.receive_type(first, "player")["player"]["x"], 450)
             self.assertTrue(self.current()["online"])
         self.assertFalse(self.current()["online"])
         with self.socket() as returning:
-            self.assertEqual(json.loads(returning.recv(timeout=3))["playerId"], self.user_id)
+            self.assertEqual(json.loads(returning.recv(timeout=3))["playerId"], welcome["playerId"])
 
     def test_http_actor_can_leave_without_leaking_a_room_entity(self):
         room = "api-" + self.user_id

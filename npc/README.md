@@ -61,7 +61,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 
 所有角色都带 `userId`、`skinId`，不再有 `kind`、`character` 或 `userId: null`。NPC 同样创建用户表记录、显示在管理后台，拥有持久化背包，能移动、种地、收获和整理物品。当前自动行为仍只负责散步；获得相同能力不会自动改变行为策略。皮肤通过普通用户资料 API 或管理后台修改，控制程序不会覆盖已保存的皮肤。
 
-同一身份的多连接共用一个房间角色，关闭一个连接不会移除其他连接的角色。NPC 还可以使用 HTTP：`X-User-Id` 选择身份，`GET /api/me`、`GET /api/me/inventory`、`PATCH /api/me`、`POST /api/me/actions?room_id=meadow`；动作结构和 WebSocket 相同。完整例子见根目录 README。
+同一身份在同一房间只允许一个 WebSocket 连接；重复连接收到 `User already connected` 错误并以关闭码 `1008` 拒绝，原连接断开后即可重连。NPC 还可以使用 HTTP：`X-User-Id` 选择身份，`GET /api/me`、`GET /api/me/inventory`、`PATCH /api/me`、`POST /api/me/actions?room_id=meadow`；动作结构和 WebSocket 相同。完整例子见根目录 README。
 
 该原型沿用现有无鉴权连接，用户 ID 用于选择身份，不是访问凭据。所有持久化数据统一存入 PostgreSQL；房间、位置和农田仍由单个游戏后端进程维护。
 
@@ -83,4 +83,4 @@ python -m unittest discover -s npc/tests -v
 python -m unittest discover -s webui/tests -v
 ```
 
-NPC 测试使用真实 PostgreSQL 中独立的临时 schema与独立游戏进程，覆盖边界、步长、随机种子、使用仅测试用虚拟住民的多线程真实连接和移动、统一用户身份、共用背包与种植、多连接角色复用、消息校验、退出清理和后端重启后重连。
+NPC 测试使用真实 PostgreSQL 中独立的临时 schema与独立游戏进程，覆盖边界、步长、随机种子、使用仅测试用虚拟住民的多线程真实连接和移动、统一用户身份、共用背包与种植、重复连接拒绝、消息校验、退出清理和后端重启后重连。

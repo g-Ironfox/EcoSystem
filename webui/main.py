@@ -505,16 +505,20 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
         await reject_socket(socket, "User disabled")
         return
     room = get_room(room_id)
+    if room["player_sockets"].get(user_id):
+        await reject_socket(socket, "User already connected")
+        return
     player = room_actor(room_id, user)
     connection_id = uuid.uuid4().hex
+    # Reserve before the first await so simultaneous handshakes cannot both pass.
+    room["player_sockets"].setdefault(user_id, set()).add(socket)
+    room["sockets"].add(socket)
     try:
         await socket.send_json({
             "type": "welcome", "playerId": user_id, "userId": user_id,
             "connectionId": connection_id, "displayName": user["display_name"],
             "inventory": inventory, "world": WORLD, "player": player, **load_map(),
         })
-        room["player_sockets"].setdefault(user_id, set()).add(socket)
-        room["sockets"].add(socket)
         await broadcast(room_id, public_state(room_id))
         while True:
             try:

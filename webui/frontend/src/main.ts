@@ -88,6 +88,7 @@ function connect() {
       const messages: Record<string, string> = {
         'User disabled': '此用户已停用，请联系管理员',
         'User deleted': '此用户已删除',
+        'User already connected': '此角色已在其他页面或程序中连接',
         'Invalid user_id': '用户 ID 格式不正确',
       };
       connectionLabel.textContent = messages[data.message] ?? '无法进入农场，请稍后刷新';
