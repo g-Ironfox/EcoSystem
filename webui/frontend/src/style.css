@@ -1,0 +1,64 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+
+:root{font-family:'DM Sans','Noto Sans SC',sans-serif;color:#30382e;background:#eff1e9;font-synthesis:none;text-rendering:optimizeLegibility;font-weight:400}*{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh}.topbar{height:68px;background:#fbfcf8;border-bottom:1px solid #e2e6dc;display:flex;align-items:center;justify-content:space-between;padding:0 max(28px,calc((100vw - 1320px)/2));position:relative;z-index:2}.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:#344336;font-size:18px;font-weight:700}.brand-mark{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#e3eddb;color:#638d58;font-size:20px}.day-label{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:9px;font-size:13px;font-weight:600;color:#737b6e}.sun-icon{color:#dfa94b;font-size:19px}.connection{display:flex;align-items:center;gap:9px;font-size:12px;color:#878d83}.connection i{width:8px;height:8px;border-radius:50%;background:#d8a751;box-shadow:0 0 0 3px #f5ecd7}.connection.online i{background:#69a874;box-shadow:0 0 0 3px #e3f0e4}.connection b{font-weight:600;color:#586452;background:#edf1e8;padding:6px 9px;border-radius:5px}.layout{max-width:1320px;margin:0 auto;padding:34px 28px 50px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:24px;align-items:start}.game-column{min-width:0}.game-frame{position:relative;border:5px solid #fbfcf7;border-radius:8px;overflow:hidden;background:#79a95b;box-shadow:0 5px 18px #40523519;aspect-ratio:864/576}#game,.game-frame canvas{width:100%;height:100%;display:block}.game-footer{height:48px;display:flex;align-items:center;justify-content:center;gap:25px;color:#848b7d;font-size:11px}.game-footer span{display:flex;align-items:center;gap:4px}.game-footer kbd,.tool kbd{font-family:inherit;font-size:10px;font-weight:600;color:#68715f;background:#e2e7da;border:1px solid #d5dbce;border-radius:3px;min-width:19px;height:19px;display:inline-grid;place-items:center}.game-footer span:last-child{border-left:1px solid #d9ddd3;padding-left:20px}.side-panel{background:#fbfcf8;border:1px solid #e2e6dc;border-radius:7px;padding:21px 20px 0;box-shadow:0 4px 14px #4052350a}.panel-heading{display:flex;align-items:center;justify-content:space-between}.eyebrow,.section-label{font-size:11px;font-weight:700;letter-spacing:0;color:#88917f}.panel-heading h1{font-size:19px;line-height:1.3;margin:4px 0 0;font-weight:700;color:#364437}.icon-button{width:31px;height:31px;border:1px solid #dfe4d9;background:#f8faf5;border-radius:5px;color:#73816d;font-size:17px;cursor:pointer}.icon-button:hover{background:#edf3e8}.weather-line{display:flex;align-items:center;gap:11px;margin:20px 0 18px;padding:12px 11px;background:#f1f4eb;border-radius:5px}.weather-icon{font-size:23px;color:#dda84d}.weather-line div{display:grid;gap:3px;flex:1}.weather-line strong{font-size:12px;font-weight:600;color:#495543}.weather-line small{font-size:10px;color:#909788}.temperature{font-size:13px;font-weight:600;color:#65705d}.divider{height:1px;background:#e9ece5;margin:17px 0}.section-label{display:flex;align-items:center;justify-content:space-between;margin-bottom:11px}.section-label small{font-weight:400;font-size:10px;color:#a0a697}.tool-list{display:grid;gap:6px}.tool{appearance:none;width:100%;height:52px;background:transparent;border:1px solid transparent;border-radius:5px;display:flex;align-items:center;gap:11px;padding:5px 9px;text-align:left;color:#394337;cursor:pointer}.tool:hover{background:#f5f7f1}.tool.active{background:#edf3e8;border-color:#d8e4d0}.tool-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:5px;font-size:20px}.hoe-icon{color:#8b6042;background:#eee4d5}.water-icon{color:#538e9a;background:#dff0ef}.seed-icon{color:#648c4c;background:#e5eed9}.tool>span:nth-child(2){display:grid;gap:3px;flex:1}.tool strong{font-size:11px;font-weight:600}.tool small{font-size:10px;color:#909788}.tool kbd{background:#f5f6f1;border-color:#e2e6dc;color:#909688}.inventory-label{margin-bottom:12px}.text-button{border:0;background:none;color:#9a7663;font:inherit;font-size:10px;cursor:pointer;padding:3px}.text-button:hover{color:#775442}.inventory{display:flex;gap:9px}.item{height:58px;flex:1;min-width:0;border:1px solid #e8ebe4;border-radius:5px;display:flex;align-items:center;justify-content:center;gap:6px;background:#fcfdf9}.item-emoji{font-size:18px}.item>span:last-child{display:grid;gap:3px}.item b{font-size:9px;white-space:nowrap;font-weight:600;color:#5d6657}.item small{font-size:9px;color:#9ca294}.farm-note{margin:18px -2px 15px;padding:11px 10px;display:flex;gap:8px;align-items:flex-start;background:#f7f2e5;border-radius:4px;color:#927548}.farm-note>span{font-size:13px;margin-top:1px}.farm-note p{margin:0;font-size:10px;line-height:1.65;color:#81765f}.side-panel footer{border-top:1px solid #edf0e9;text-align:center;color:#a5aa9e;font-size:9px;padding:13px 0 15px}.toast{position:absolute;left:50%;bottom:18px;transform:translate(-50%,8px);opacity:0;padding:9px 14px;background:#394a37ed;color:#fffdf1;font-size:12px;border-radius:5px;pointer-events:none;transition:opacity .18s,transform .18s;white-space:nowrap;z-index:10}.toast.visible{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr) 275px;gap:16px;padding:24px 18px}.side-panel{padding:17px 15px 0}.game-footer{gap:12px}.game-footer span:last-child{display:none}}
+@media(max-width:650px){.topbar{height:58px;padding:0 14px}.brand{font-size:16px}.brand-mark{width:27px;height:27px}.day-label{display:none}.connection{font-size:10px;gap:7px}.layout{display:flex;flex-direction:column;padding:14px 12px 30px;gap:11px}.game-column{width:100%}.game-frame{border-width:3px;aspect-ratio:1.15 / 1}.game-footer{height:36px;justify-content:space-around;gap:5px;font-size:9px}.game-footer kbd{height:17px;min-width:17px;font-size:9px}.game-footer span:last-child{display:none}.side-panel{width:100%;padding:14px 14px 0}.panel-heading h1{font-size:17px}.weather-line{margin:13px 0;padding:9px}.divider{margin:12px 0}.section-label{margin-bottom:8px}.tool-list{grid-template-columns:repeat(3,1fr);gap:5px}.tool{height:72px;padding:7px 5px;gap:5px;position:relative;flex-direction:column;justify-content:center}.tool-icon{width:29px;height:27px;font-size:17px}.tool>span:nth-child(2){justify-items:center;gap:2px}.tool strong{font-size:10px}.tool small{font-size:9px;white-space:nowrap}.tool kbd{position:absolute;right:4px;top:4px;min-width:15px;height:15px;font-size:9px}.inventory{gap:7px}.item{height:50px}.farm-note{margin:12px -2px 10px}.side-panel footer{padding:10px 0}}
+
+/* Full-viewport game with lightweight HUD overlays. */
+html,body,#app{width:100%;height:100%;min-height:0;overflow:hidden}
+#app{position:relative}
+.topbar{position:fixed;z-index:20;top:12px;left:12px;right:12px;height:56px;padding:0 14px;background:rgba(251,252,248,.9);border:1px solid rgba(226,230,220,.85);border-radius:8px;box-shadow:0 4px 18px rgba(39,55,36,.13);backdrop-filter:blur(12px)}
+.header-actions{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px}
+.header-actions .icon-button{width:34px;height:34px;background:rgba(255,255,255,.72)}
+.admin-button{display:grid;place-items:center;text-decoration:none;font-size:19px}
+.topbar>.connection{margin-left:auto;margin-right:123px;max-width:35%}
+.topbar>.connection #connection-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar>.connection b{flex-shrink:0}
+.layout{position:static;display:block;width:100%;height:100%;max-width:none;margin:0;padding:0}
+.game-column,.game-frame,#game{position:fixed;inset:0;width:100vw;height:100dvh}
+.game-frame{border:0;border-radius:0;box-shadow:none;aspect-ratio:auto}
+#game canvas{display:block;width:100%!important;height:100%!important}
+.game-footer{position:fixed;z-index:5;left:50%;bottom:14px;transform:translateX(-50%);height:auto;padding:8px 12px;gap:15px;border:1px solid rgba(226,230,220,.8);border-radius:6px;background:rgba(251,252,248,.86);backdrop-filter:blur(8px);box-shadow:0 3px 12px rgba(39,55,36,.1);white-space:nowrap}
+.side-panel{position:fixed;z-index:10;top:82px;right:16px;bottom:16px;width:300px;max-height:calc(100dvh - 98px);overflow:auto;padding:17px 16px 0;background:rgba(251,252,248,.94);border:1px solid rgba(226,230,220,.88);border-radius:7px;box-shadow:0 6px 24px rgba(39,55,36,.16);backdrop-filter:blur(12px);transition:opacity .18s,transform .18s,visibility .18s}
+.side-panel.collapsed{opacity:0;visibility:hidden;pointer-events:none;transform:translateX(12px)}
+.panel-heading #copy-room{display:none}
+.toast{bottom:64px}
+@media(max-width:650px){
+  .topbar{top:8px;left:8px;right:8px;height:48px;padding:0 10px}
+  .brand{font-size:15px}.brand-mark{width:26px;height:26px}
+  .header-actions{right:7px;gap:5px}.header-actions .icon-button{width:32px;height:32px}
+  .connection{font-size:10px;gap:6px}.connection b{padding:5px 7px}
+  .connection span{display:none}
+  .layout{display:block;padding:0}
+  .game-footer{display:none}
+  .side-panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:none;padding:8px 9px 9px;border-radius:7px}
+  .side-panel>.panel-heading,.weather-line,.side-panel>.divider,.inventory-label,.inventory,.farm-note,.side-panel>footer{display:none}
+  .section-label{justify-content:center;margin:0 0 5px}.section-label small{display:none}
+  .tool-list{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .tool{height:58px;flex-direction:row;justify-content:flex-start;gap:6px;padding:4px 7px}
+  .tool-icon{width:28px;height:28px;flex:0 0 28px}
+  .tool>span:nth-child(2){justify-items:start;gap:2px;min-width:0}
+  .tool strong{font-size:10px}.tool small{font-size:9px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .tool kbd{right:3px;top:3px;min-width:14px;height:14px;font-size:8px}
+  .toast{bottom:94px}
+}
+
+/* Original 32px pixel-art toolbar and inventory sprites. */
+.tool-icon img,.item-emoji img{display:block;width:28px;height:28px;object-fit:contain;image-rendering:pixelated;image-rendering:crisp-edges}
+.item-emoji img{width:25px;height:25px}
+
+/* Warm paper HUD: the same straw, sage and timber palette as the world. */
+#game canvas{image-rendering:pixelated;image-rendering:crisp-edges}
+.topbar,.side-panel{background:rgba(255,247,221,.97);border:2px solid #ab9367;border-radius:3px;backdrop-filter:none;box-shadow:inset 0 0 0 2px #fff9e7,0 4px 0 #5b6e3a32}
+.topbar{color:#63583e}.brand{color:#5b6041}.brand-mark{background:#efe3bb;border-radius:2px}
+.brand-mark img,.sun-icon img,.weather-icon img{width:32px;height:32px;display:block;image-rendering:pixelated;object-fit:contain}
+.sun-icon img{width:25px;height:25px}.weather-icon img{width:36px;height:36px}
+.header-actions .icon-button{border:1px solid #d3be91;border-radius:2px;background:#fcf4db;color:#83734f;box-shadow:0 2px 0 #c3aa7a40}
+.day-label{color:#8a7956}.connection b{background:#e8e5c6;color:#67734b;border-radius:2px}
+.panel-heading h1{color:#555c3c}.eyebrow{color:#9c8659}.weather-line{background:#eee6ca;border-radius:2px;color:#6e7650}
+.divider{background:#dfcfaa}.section-label{color:#8b7955}.tool{border-radius:2px}.tool:hover{background:#f2e9cc}.tool.active{background:#eee1b7;border-color:#cbb47e;box-shadow:inset 0 0 0 1px #fff3cf}
+.tool-icon{background:transparent;border-radius:0}.tool strong{color:#676445}.tool small{color:#a08e65}.tool kbd,.game-footer kbd{background:#f8edce;border:1px solid #dac89e;color:#94815a;border-radius:2px}
+.item{background:#fbf2d7;border:1px solid #e2d2a9;border-radius:2px}.item b{color:#716d49}.item small{color:#a18c62}.farm-note{background:#eee4c7;border-radius:2px}.side-panel footer{border-top-color:#e0d0a9;color:#a18e65}.side-panel footer a{margin-left:8px;color:#8d8057;text-decoration:none}.side-panel footer a:hover{color:#5d774a;text-decoration:underline}
+.game-footer{background:rgba(255,247,221,.95);border:1px solid #bfa777;border-radius:2px;color:#887955;backdrop-filter:none}
+@media(max-width:650px){.side-panel{border-radius:2px}.tool-icon img{width:28px;height:28px}.topbar{border-radius:2px}}

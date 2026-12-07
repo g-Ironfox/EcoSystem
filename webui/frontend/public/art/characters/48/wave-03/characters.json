@@ -1,0 +1,198 @@
+[
+  {
+    "id": "yuejian",
+    "name": "月见",
+    "role": "月帽见习生",
+    "subtitle": "把星图折好，再去街角买一杯热牛奶",
+    "description": "偏向一侧的弯尖月帽、银丁香长发和靛蓝短披风，组成上宽下收的剪影。黄铜月牙与腰侧珊瑚色小书相互呼应，奶油领结让深色衣服有一个明亮的中心。",
+    "hair": "#b6aad1",
+    "hair_light": "#e2d8e8",
+    "hair_shadow": "#7c739f",
+    "cloth": "#59658b",
+    "light": "#8998b6",
+    "dark": "#414b6c",
+    "accent": "#dfb976",
+    "eye": "#b4915e",
+    "skin": "#f3d0b1",
+    "traits": [
+      "弯尖月帽 / 银丁香长发 / 靛蓝短披风",
+      "黄铜月牙 / 奶油领结 / 珊瑚色星图书"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "yuejian-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-yuejian",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "feiyu",
+    "name": "绯羽",
+    "role": "风铃社少女",
+    "subtitle": "她跑过时，发带比风先转过街角",
+    "description": "珊瑚红高双马尾向两侧扬开，薄荷色发带和深蓝水手领各自占据清楚的位置。奶油短上衣搭配朱莓百褶裙，前襟的大蝴蝶结把轻快的颜色聚在脸下。",
+    "hair": "#c8797f",
+    "hair_light": "#efa99c",
+    "hair_shadow": "#935c70",
+    "cloth": "#be6b77",
+    "light": "#e99998",
+    "dark": "#865267",
+    "accent": "#7ea99a",
+    "eye": "#779c8a",
+    "skin": "#f4cdb3",
+    "traits": [
+      "高双马尾 / 薄荷发带 / 深蓝水手领",
+      "前襟大蝴蝶结 / 朱莓百褶裙 / 奶油长袜"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "feiyu-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-feiyu",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "youbai",
+    "name": "柚白",
+    "role": "兔耳采药人",
+    "subtitle": "兔耳先听见了草丛里的动静",
+    "description": "一竖一斜的长兔耳、奶油白蓬发和翡翠绿斗篷，构成上轻下圆的形状。粉色耳内与莓色眼睛呼应，胸前黄铜铃和侧边草药袋给柔软的服装留下两处清楚的小细节。",
+    "hair": "#e1d7bd",
+    "hair_light": "#fff0d5",
+    "hair_shadow": "#b3a993",
+    "cloth": "#79a38e",
+    "light": "#b0c9a4",
+    "dark": "#50766c",
+    "accent": "#d8a2a5",
+    "eye": "#aa758b",
+    "skin": "#f4d4bb",
+    "traits": [
+      "一竖一斜长兔耳 / 奶油蓬发 / 翡翠斗篷",
+      "粉色耳内 / 黄铜铃 / 侧边草药袋"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "youbai-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-youbai",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "canglin",
+    "name": "苍凛",
+    "role": "晴空旅行者",
+    "subtitle": "披巾还带着山口清晨的风",
+    "description": "墨蓝碎发间露出一束浅青挑染，奶油色单肩披巾与另一侧的长围巾形成不对称。长外套的双开衩、赭金腰带和卷起的地图，给修长的剪影留出旅行的痕迹。",
+    "hair": "#4e647e",
+    "hair_light": "#a6c6cb",
+    "hair_shadow": "#394a63",
+    "cloth": "#5e7d91",
+    "light": "#96b5bc",
+    "dark": "#40596e",
+    "accent": "#cba16b",
+    "eye": "#ba935b",
+    "skin": "#edc5aa",
+    "traits": [
+      "墨蓝碎发 / 浅青挑染 / 奶油单肩披巾",
+      "双开衩长外套 / 长围巾 / 赭金腰带与地图卷"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "canglin-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-canglin",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  }
+]

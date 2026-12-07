@@ -1,0 +1,53 @@
+# docker-compose.dev.yml — Docker 开发调试覆盖配置
+#
+# 用法:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+#
+# 与正式配置(docker-compose.yml)的区别:
+#   - webui 挂载宿主机源码,修改后无需重新构建镜像
+#   - webui 等待 redis / postgres 健康检查通过后再启动(与基础配置一致)
+#   - redis / postgres 暴露宿主机端口,方便用本机工具排查数据
+#
+# 发布时不要叠加本文件,直接使用 docker-compose.yml 即可。
+
+services:
+  webui:
+    volumes:
+      - ./webui:/app
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  npc:
+    volumes:
+      - ./npc:/app/npc:ro
+
+  game-client:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "corepack pnpm install --frozen-lockfile && corepack pnpm run dev -- --host 0.0.0.0"]
+    volumes:
+      - ./webui/frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_PROXY_TARGET: http://webui_aaagora:8000
+    depends_on:
+      - webui
+    networks:
+      - net_bridge
+
+  redis:
+    ports:
+      - "6380:6379"
+
+  postgres:
+    ports:
+      - "5432:5432"
+
+volumes:
+  frontend_node_modules:

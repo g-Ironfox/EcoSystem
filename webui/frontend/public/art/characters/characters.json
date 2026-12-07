@@ -1,0 +1,162 @@
+[
+  {
+    "id": "xinghe",
+    "name": "杏禾",
+    "subtitle": "把春天穿在身上",
+    "description": "杏棕短发、嫩叶发夹、鼠尾草绿衬衣与奶油白围裙。腰间的陶色细带和花篮，让温暖的颜色聚在身体中段。",
+    "hair": "#b97e62",
+    "hair_light": "#edbc8c",
+    "hair_shadow": "#80584f",
+    "cloth": "#7e9b78",
+    "light": "#b0c39a",
+    "dark": "#536e5d",
+    "accent": "#d88870",
+    "eye": "#7d9360",
+    "frameSize": [
+      32,
+      32
+    ],
+    "studySize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xinghe-sheet.png",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "xiling",
+    "name": "汐铃",
+    "subtitle": "风会把信带到哪里",
+    "description": "雾蓝侧马尾、麦黄色发带、短外套和浅色领巾。长短不对称的头发与斜挎邮包，构成轻快的斜线。",
+    "hair": "#6f96a7",
+    "hair_light": "#afd0d0",
+    "hair_shadow": "#4d667f",
+    "cloth": "#618d9a",
+    "light": "#a1c2be",
+    "dark": "#465f76",
+    "accent": "#dfb96f",
+    "eye": "#638f94",
+    "frameSize": [
+      32,
+      32
+    ],
+    "studySize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xiling-sheet.png",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "shuoye",
+    "name": "朔野",
+    "subtitle": "旧东西也有明亮的一面",
+    "description": "深栗碎发、额前黄铜护目镜、琥珀色工装夹克。深色内搭留出安静的中心，袋口与卷袖集中表现手工质感。",
+    "hair": "#635260",
+    "hair_light": "#a18483",
+    "hair_shadow": "#413e50",
+    "cloth": "#c1965e",
+    "light": "#e8c78b",
+    "dark": "#8c694d",
+    "accent": "#719a95",
+    "eye": "#b28958",
+    "frameSize": [
+      32,
+      32
+    ],
+    "studySize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "shuoye-sheet.png",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "xingtai",
+    "name": "星苔",
+    "subtitle": "口袋里藏着一小片夜空",
+    "description": "灰紫双辫、鼠尾草绿短披肩、奶油白裙摆和黄铜星扣。柔软的钟形外轮廓，与几处清楚的星形亮点相互呼应。",
+    "hair": "#a596b6",
+    "hair_light": "#d9c9d7",
+    "hair_shadow": "#746c90",
+    "cloth": "#7a947d",
+    "light": "#afc0a0",
+    "dark": "#526c65",
+    "accent": "#e3c17d",
+    "eye": "#8d77a5",
+    "frameSize": [
+      32,
+      32
+    ],
+    "studySize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xingtai-sheet.png",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  }
+]

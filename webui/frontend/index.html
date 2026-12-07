@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#89b85d" />
+    <title>Little Acre</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="header-actions">
+          <a class="icon-button admin-button" href="/admin.html" title="用户管理后台" aria-label="用户管理后台">♙</a>
+          <button class="icon-button" id="share-room" title="Copy farm link" aria-label="Copy farm link">⧉</button>
+          <button class="icon-button" id="toggle-panel" title="Show or hide farm panel" aria-label="Show or hide farm panel" aria-expanded="true">☰</button>
+        </div>
+        <a class="brand" href="/" aria-label="Little Acre 首页"><span class="brand-mark"><img src="/src/assets/icon-flower.png" alt="" /></span><span>Little Acre</span></a>
+        <div class="day-label"><span class="sun-icon"><img src="/src/assets/icon-sun.png" alt="" /></span><span>春季 · 第 1 天</span></div>
+        <div class="connection"><i></i><span id="connection-label">正在连接农场</span><b id="player-count">1 位农夫</b></div>
+      </header>
+      <main class="layout">
+        <section class="game-column" aria-label="农场游戏">
+          <div class="game-frame"><div id="game"></div><div class="toast" id="toast" aria-live="polite"></div></div>
+          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用工具</span><span>面朝地块进行操作</span></div>
+        </section>
+        <aside class="side-panel" id="farm-panel">
+          <div class="panel-heading"><div><span class="eyebrow">你的农场</span><h1>向日葵农场</h1></div><button class="icon-button" id="copy-room" title="复制房间链接" aria-label="复制房间链接">⧉</button></div>
+          <div class="weather-line"><span class="weather-icon"><img src="/src/assets/icon-sun.png" alt="" /></span><div><strong>晴朗的一天</strong><small>微风轻轻吹过田野</small></div><span class="temperature">21°</span></div>
+          <div class="divider"></div>
+          <div class="section-label"><span>工具栏</span><small>选择工具，再对准地块</small></div>
+          <div class="tool-list" role="group" aria-label="选择农具">
+            <button class="tool active" data-tool="hoe"><span class="tool-icon hoe-icon"><img src="/src/assets/icon-hoe.png" alt="" /></span><span><strong>锄头</strong><small>开垦土地</small></span><kbd>1</kbd></button>
+            <button class="tool" data-tool="water"><span class="tool-icon water-icon"><img src="/src/assets/icon-water.png" alt="" /></span><span><strong>水壶</strong><small>浇灌作物</small></span><kbd>2</kbd></button>
+            <button class="tool" data-tool="seed"><span class="tool-icon seed-icon"><img src="/src/assets/icon-seed.png" alt="" /></span><span><strong>芜菁种子</strong><small>播种 · 12 个</small></span><kbd>3</kbd></button>
+          </div>
+          <div class="divider"></div>
+          <div class="section-label inventory-label"><span>随身物品</span><button class="text-button" id="clear-farm">重置农田</button></div>
+          <div class="inventory"><div class="item"><span class="item-emoji"><img src="/src/assets/icon-turnip.png" alt="" /></span><span><b>芜菁种子</b><small>12 个</small></span></div><div class="item"><span class="item-emoji"><img src="/src/assets/icon-wood.png" alt="" /></span><span><b>木材</b><small>24 个</small></span></div><div class="item"><span class="item-emoji"><img src="/src/assets/icon-stone.png" alt="" /></span><span><b>石头</b><small>16 个</small></span></div></div>
+          <div class="farm-note"><span>✦</span><p>小提示：开垦一块土地，然后播下种子。你的朋友也能在同一片农场帮忙。</p></div>
+          <footer>小小农场 · 一起慢慢长大 <a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

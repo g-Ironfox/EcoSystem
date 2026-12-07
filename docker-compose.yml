@@ -1,0 +1,95 @@
+services:
+  webui:
+    build: ./webui
+    container_name: webui_aaagora
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-aaagora}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+    volumes:
+      - ./data/sqlite:/app/data
+    ports:
+      - "${WEBUI_PORT:-8077}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - net_bridge
+
+  npc:
+    build: ./npc
+    container_name: npc_aaagora
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+    depends_on:
+      webui:
+        condition: service_healthy
+    environment:
+      GAME_WS_URL: ws://webui_aaagora:8000
+      NPC_ROOM: ${NPC_ROOM:-meadow}
+      NPC_COUNT: ${NPC_COUNT:-12}
+      NPC_SPEED: ${NPC_SPEED:-40}
+      NPC_TICK_HZ: ${NPC_TICK_HZ:-10}
+      NPC_RANDOM_SEED: ${NPC_RANDOM_SEED:-0}
+      NPC_HEALTH_PORT: 9000
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:9000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - net_bridge
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis_aaagora
+    restart: unless-stopped
+    volumes:
+      - ./data/redis:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - net_bridge
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres_aaagora
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-aaagora}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 30s
+      start_interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks:
+      - net_bridge
+
+networks:
+  net_bridge:
+    name: net_bridge
+    driver: bridge
