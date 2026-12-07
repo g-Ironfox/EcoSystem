@@ -6,9 +6,10 @@ import { MapRenderer } from './map-renderer';
 import { DEFAULT_MAP, type MapDocument } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
 import { InventoryUI } from './inventory';
+import skins from './assets/skins.json';
 
 type Tool = 'hoe' | 'water' | 'seed' | 'harvest';
-type PlayerData = { id: string; name: string; x: number; y: number; color: string; facing?: string; moving?: boolean; kind?: 'player' | 'npc'; character?: string };
+type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean };
 type Plot = { x: number; y: number; tilled?: boolean; watered?: boolean; seed?: string; maturesAt?: number };
 
 const TILE = 32;
@@ -19,12 +20,19 @@ const MOVEMENT_MARGIN = BORDER_TILES * TILE + TILE / 2;
 // Keep the original visible area: a larger world must not shrink its characters.
 const VIEW_COLS = 18;
 const VIEW_ROWS = 12;
-const FARMER_PALETTES: Record<string, number> = { '#e68662': 0, '#f28c6b': 0, '#71a8d8': 1, '#d8b34e': 2, '#9b80c9': 3 };
+type SkinId = keyof typeof skins;
+function skinFor(id: string) { return skins[id as SkinId] ?? skins['farmer-0']; }
+function skinFrame(id: string, facing = 'down', frame = 0) {
+  const skin = skinFor(id);
+  return `${skin.framePrefix}-${skin.fixedFacing ?? facing}-${frame}`;
+}
 const players = new Map<string, PlayerData>();
 const plots = new Map<string, Plot>();
 let activeTool: Tool = 'hoe';
 let socket: WebSocket | undefined;
 let playerId = '';
+let connectionId = '';
+let welcomePlayer: PlayerData | undefined;
 let userId = new URLSearchParams(location.search).get('user_id')?.trim() ?? '';
 let reconnectAllowed = true;
 let userName = '你';
@@ -92,6 +100,9 @@ function connect() {
     }
     if (data.type === 'welcome') {
       playerId = data.playerId;
+      connectionId = data.connectionId;
+      welcomePlayer = data.player;
+      sceneRef?.syncLocalPosition(data.player);
       userName = data.displayName;
       connectionLabel.textContent = `${userName} · 已连接`;
       connectionLabel.title = `用户 ID：${userId}`;
@@ -109,6 +120,7 @@ function connect() {
     }
     if (data.type === 'player') {
       players.set(data.player.id, data.player);
+      if (data.player.id === playerId && data.sourceConnectionId !== connectionId) sceneRef?.syncLocalPosition(data.player);
       sceneRef?.syncScene(false);
     }
     if (data.type === 'plot') {
@@ -133,9 +145,7 @@ function connect() {
 }
 
 function updatePlayers() {
-  const residents = [...players.values()].filter((player) => player.kind === 'npc').length;
-  const farmers = players.size - residents;
-  playerCount.textContent = `${farmers} 位农夫${residents ? ` · ${residents} 位住民` : ''}`;
+  playerCount.textContent = `${players.size} 位角色`;
 }
 
 class FarmScene extends Phaser.Scene {
@@ -148,6 +158,7 @@ class FarmScene extends Phaser.Scene {
   private lastSent = 0;
   private facing = 'down';
   private moving = false;
+  private externallyMoving = false;
   private tick = 0;
   private mapRenderer!: MapRenderer;
 
@@ -178,9 +189,9 @@ class FarmScene extends Phaser.Scene {
     });
     this.highlight = this.add.rectangle(0, 0, TILE - 4, TILE - 4, 0xfff5b5, 0.17)
       .setStrokeStyle(2, 0xfff1a3, 0.95).setDepth(7);
-    this.player = this.makeActor('you', 8 * TILE, 6 * TILE, '#e68662', true);
+    this.player = this.makeActor('you', 8 * TILE, 6 * TILE, 'farmer-0', true);
     this.playerBody = this.player.getByName('body') as Phaser.GameObjects.Image;
-    this.actors.set('you', this.player);
+    if (welcomePlayer) this.syncLocalPosition(welcomePlayer);
     this.cameras.main.setBounds(-6 * TILE, -6 * TILE, (COLS + 12) * TILE, (ROWS + 12) * TILE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.fitCamera();
@@ -189,6 +200,14 @@ class FarmScene extends Phaser.Scene {
     this.time.addEvent({ delay: 1000, loop: true, callback: () => {
       for (const plot of plots.values()) if (plot.seed) this.drawPlot(plot);
     } });
+  }
+
+  syncLocalPosition(data: PlayerData) {
+    if (!this.player) return;
+    this.player.setPosition(data.x, data.y);
+    this.facing = data.facing ?? 'down';
+    this.externallyMoving = Boolean(data.moving);
+    this.player.setData('skinId', data.skinId);
   }
 
   private fitCamera() {
@@ -207,17 +226,17 @@ class FarmScene extends Phaser.Scene {
     document.querySelector('.panel-heading h1')!.textContent = map.name;
   }
 
-  private makeActor(id: string, x: number, y: number, color: string, local = false, character?: string) {
+  private makeActor(id: string, x: number, y: number, skinId: string, local = false) {
     const actor = this.add.container(x, y).setDepth(y + 20);
-    const colorId = FARMER_PALETTES[color.toLowerCase()] ?? 0;
+    const skin = skinFor(skinId);
     const shadow = this.sprite('shadow', 0, 3, 0, .5, 1).setName('shadow');
-    const body = this.sprite(character ? `resident-48-${character}-down-0` : `farmer-${colorId}-down-0`, 0, 0, 2, .5, 1).setName('body');
-    const name = this.add.text(0, character ? -52 : -36, local ? '你' : id, {
+    const body = this.sprite(skinFrame(skinId), 0, 0, 2, .5, 1).setName('body');
+    const name = this.add.text(0, skin.labelOffsetY, local ? '你' : id, {
       fontFamily: 'Arial, sans-serif', fontSize: '8px', color: '#fff2d1',
       stroke: '#4d5940', strokeThickness: 2, fontStyle: 'bold',
     }).setName('label').setOrigin(0.5);
     actor.add([shadow, body, name]);
-    actor.setData('colorId', colorId);
+    actor.setData('skinId', skinId);
     return actor;
   }
 
@@ -278,17 +297,19 @@ class FarmScene extends Phaser.Scene {
     for (const [id, data] of players) {
       if (id === playerId) {
         userName = data.name;
-        this.player.setData('colorId', FARMER_PALETTES[data.color.toLowerCase()] ?? 0);
+        this.player.setData('skinId', data.skinId);
+        (this.player.getByName('label') as Phaser.GameObjects.Text).setY(skinFor(data.skinId).labelOffsetY);
         (this.player.getByName('label') as Phaser.GameObjects.Text).setText(`${userName}（你）`);
         connectionLabel.textContent = `${userName} · 已连接`;
         continue;
       }
       let actor = this.actors.get(id);
       if (!actor) {
-        actor = this.makeActor(id, data.x, data.y, data.color, false, data.kind === 'npc' ? data.character : undefined);
+        actor = this.makeActor(id, data.x, data.y, data.skinId);
         this.actors.set(id, actor);
       }
-      (actor.getByName('label') as Phaser.GameObjects.Text).setText(data.kind === 'npc' ? `${data.name} · 住民` : data.name);
+      actor.setData('skinId', data.skinId);
+      (actor.getByName('label') as Phaser.GameObjects.Text).setText(data.name).setY(skinFor(data.skinId).labelOffsetY);
       if (actor.getData('targetX') !== data.x || actor.getData('targetY') !== data.y) {
         actor.setData({ targetX: data.x, targetY: data.y });
         this.tweens.killTweensOf(actor);
@@ -296,7 +317,7 @@ class FarmScene extends Phaser.Scene {
       }
     }
     for (const [id, actor] of this.actors) {
-      if (id !== 'you' && !players.has(id)) { actor.destroy(); this.actors.delete(id); }
+      if (!players.has(id) || id === playerId) { actor.destroy(); this.actors.delete(id); }
     }
   }
 
@@ -311,6 +332,7 @@ class FarmScene extends Phaser.Scene {
     const wasMoving = this.moving;
     this.moving = dx !== 0 || dy !== 0;
     if (this.moving) {
+      this.externallyMoving = false;
       if (Math.abs(dx) > Math.abs(dy)) this.facing = dx < 0 ? 'left' : 'right';
       else if (dy !== 0) this.facing = dy < 0 ? 'up' : 'down';
       if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
@@ -319,18 +341,12 @@ class FarmScene extends Phaser.Scene {
       this.player.y = Phaser.Math.Clamp(this.player.y + dy * speed, MOVEMENT_MARGIN, ROWS * TILE - MOVEMENT_MARGIN);
     }
     const walkFrame = (moving: boolean) => moving ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
-    this.playerBody.setTexture('farm', `farmer-${this.player.getData('colorId')}-${this.facing}-${walkFrame(this.moving)}`);
+    this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(this.moving || this.externallyMoving)));
     for (const [id, actor] of this.actors) {
-      if (id === 'you') continue;
       const data = players.get(id);
       if (!data) continue;
-      // NPCs keep their front view while movement still drives position and walk frames.
-      const direction = data.kind === 'npc' ? 'down'
-        : (['down','up','left','right'].includes(data.facing ?? '') ? data.facing : 'down');
-      const frame = walkFrame(Boolean(data.moving));
-      const texture = data.kind === 'npc' && data.character
-        ? `resident-48-${data.character}-${direction}-${frame}`
-        : `farmer-${actor.getData('colorId')}-${direction}-${frame}`;
+      const direction = ['down', 'up', 'left', 'right'].includes(data.facing ?? '') ? data.facing : 'down';
+      const texture = skinFrame(data.skinId, direction, walkFrame(Boolean(data.moving)));
       (actor.getByName('body') as Phaser.GameObjects.Image).setTexture('farm', texture);
       actor.setDepth(actor.y + 20);
     }

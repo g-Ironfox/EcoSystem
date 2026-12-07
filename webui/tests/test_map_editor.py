@@ -5,7 +5,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import uuid
@@ -15,12 +14,13 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
+from test_support import PostgresTestDatabase
 
 
 class MapIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.storage = tempfile.TemporaryDirectory(prefix="little-acre-map-")
+        cls.database = PostgresTestDatabase()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             cls.port = listener.getsockname()[1]
@@ -29,9 +29,7 @@ class MapIntegrationTests(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        env = os.environ.copy()
-        env.pop("POSTGRES_HOST", None)
-        env["SQLITE_PATH"] = str(Path(cls.storage.name) / "test.sqlite3")
+        env = cls.database.env
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(cls.port)],
             cwd=Path(__file__).resolve().parents[1], env=env,
@@ -53,7 +51,7 @@ class MapIntegrationTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.terminate()
         cls.server.wait(timeout=5)
-        cls.storage.cleanup()
+        cls.database.cleanup()
 
     def api(self, method="GET", path="/api/map", body=None):
         request = Request(self.base + path, method=method,
@@ -102,7 +100,7 @@ class MapIntegrationTests(unittest.TestCase):
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=map-test", proxy=None) as player:
             welcome = json.loads(player.recv(timeout=3))
             self.assertEqual(welcome["map"], before["map"])
-            with connect(f"ws://127.0.0.1:{self.port}/ws/npc/{room}?npc_id=map-scout&name=Scout&character=xinghe", proxy=None) as npc:
+            with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=xinghe", proxy=None) as npc:
                 self.assertEqual(json.loads(npc.recv(timeout=3))["map"], before["map"])
                 status, saved = self.save(before, document)
                 self.assertEqual(status, 200)

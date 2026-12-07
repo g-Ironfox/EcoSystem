@@ -5,7 +5,7 @@
 ## 容器与通信
 
 ```text
-npc_aaagora ── net_bridge ── ws://webui_aaagora:8000/ws/npc/meadow
+npc_aaagora ── net_bridge ── ws://webui_aaagora:8000/ws/meadow?user_id=xinghe
 ```
 
 `net_bridge` 是 Compose 创建的固定名称 bridge 网络，游戏、NPC、数据库、Redis 和开发前端都连接到该网络。NPC 使用游戏容器名和容器内的 8000 端口。宿主机的 8077 端口只用于浏览器访问，不用于容器间连接。
@@ -51,17 +51,19 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 | `NPC_TICK_HZ` | `10` | 控制更新频率，范围 1–30 Hz |
 | `NPC_RANDOM_SEED` | `0` | 为每位住民派生独立的随机种子，方便复现行为选择 |
 
-`behavior.py` 的 `RESIDENTS` 与后端 `NPC_CHARACTERS` 均登记十二位角色。角色绘制源、动画帧与图鉴现已恢复到活动素材目录，历史副本保留在 `archive/npc-art/2026-12-05-legacy/`。
+`behavior.py` 的 `RESIDENTS` 登记十二位控制对象；后端 `webui/residents.json` 仅用于首次创建普通用户资料和默认皮肤。已存在的用户资料以 PostgreSQL 为准。角色绘制源、动画帧与图鉴现已恢复到活动素材目录，历史副本保留在 `archive/npc-art/2026-12-05-legacy/`。
 
 脱离 Docker 调试时，在项目根目录运行 `python -m npc`。可通过 `GAME_WS_URL` 指定 WebSocket 服务 origin；本机调试默认 `ws://127.0.0.1:8000`，Compose 固定为 `ws://webui_aaagora:8000`。
 
 ## 游戏协议
 
-连接 `/ws/npc/{room}?npc_id=<instance-id>&name=<display-name>&character=<approved-art-id>`，参数应经过 URL 编码。`character` 必须是十二位住民之一；其他值会被拒绝。成功后先收到 `welcome`，包含 `playerId`、角色初始 `player`、地图 `world`，然后收到房间 `state`。每位住民在同一房间的稳定实体 ID 为 `npc:{npc_id}`，已有控制连接时拒绝重复接管。
+连接 `/ws/{room}?user_id=<user-id>`，与浏览器使用相同入口。成功后收到 `welcome`，包含 `playerId`（等于持久化用户 ID）、独立的 `connectionId`、`inventory`、`player`、地图和 `world`，然后收到房间 `state`。
 
-NPC 与玩家共用房间的实体广播和 `move` 消息；NPC 实体带 `kind: "npc"`、`character` 和 `userId: null`。NPC 不创建用户表记录，不占农夫人数，连接只能移动自己；耕地与重置命令不会被执行。服务器校验坐标为有限数值、限制边界并校验朝向。
+所有角色都带 `userId`、`skinId`，不再有 `kind`、`character` 或 `userId: null`。NPC 同样创建用户表记录、显示在管理后台，拥有持久化背包，能移动、种地、收获和整理物品。当前自动行为仍只负责散步；获得相同能力不会自动改变行为策略。皮肤通过普通用户资料 API 或管理后台修改，控制程序不会覆盖已保存的皮肤。
 
-该原型沿用现有无鉴权连接，NPC ID 用于区分实体，不是访问凭据。当前房间仍由单个游戏后端进程维护。
+同一身份的多连接共用一个房间角色，关闭一个连接不会移除其他连接的角色。NPC 还可以使用 HTTP：`X-User-Id` 选择身份，`GET /api/me`、`GET /api/me/inventory`、`PATCH /api/me`、`POST /api/me/actions?room_id=meadow`；动作结构和 WebSocket 相同。完整例子见根目录 README。
+
+该原型沿用现有无鉴权连接，用户 ID 用于选择身份，不是访问凭据。所有持久化数据统一存入 PostgreSQL；房间、位置和农田仍由单个游戏后端进程维护。
 
 ## 运维与验证
 
@@ -75,9 +77,10 @@ docker compose exec npc python -c "from urllib.request import urlopen; print(url
 在项目根目录安装依赖并运行测试：
 
 ```powershell
+# 先导出 POSTGRES_* 配置（本机连接开发容器时 POSTGRES_HOST=127.0.0.1）
 python -m pip install -r webui/requirements.txt -r npc/requirements.txt
 python -m unittest discover -s npc/tests -v
 python -m unittest discover -s webui/tests -v
 ```
 
-NPC 测试使用独立临时 SQLite 数据库与独立游戏进程，覆盖边界、步长、随机种子、使用仅测试用虚拟住民的多线程真实连接和移动、用户表隔离、重复接管、消息校验、退出清理和后端重启后重连。
+NPC 测试使用真实 PostgreSQL 中独立的临时 schema与独立游戏进程，覆盖边界、步长、随机种子、使用仅测试用虚拟住民的多线程真实连接和移动、统一用户身份、共用背包与种植、多连接角色复用、消息校验、退出清理和后端重启后重连。

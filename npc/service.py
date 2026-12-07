@@ -77,8 +77,8 @@ class NpcController(threading.Thread):
 
     @property
     def url(self) -> str:
-        query = urlencode({"npc_id": self.resident.id, "name": self.resident.name, "character": self.resident.id})
-        return f"{self.settings.game_url.rstrip('/')}/ws/npc/{quote(self.settings.room, safe='')}?{query}"
+        query = urlencode({"user_id": self.resident.id})
+        return f"{self.settings.game_url.rstrip('/')}/ws/{quote(self.settings.room, safe='')}?{query}"
 
     def _control(self, socket: Any, welcome: dict[str, Any]) -> None:
         player = welcome["player"]
@@ -117,8 +117,8 @@ class NpcController(threading.Thread):
                 with connect(self.url, open_timeout=3, close_timeout=1, ping_interval=20,
                              ping_timeout=20, compression=None, proxy=None) as socket:
                     welcome = json.loads(socket.recv(timeout=3))
-                    if welcome.get("type") != "welcome" or welcome.get("player", {}).get("kind") != "npc":
-                        raise RuntimeError(welcome.get("message", "Missing NPC welcome"))
+                    if welcome.get("type") != "welcome" or welcome.get("userId") != self.resident.id:
+                        raise RuntimeError(welcome.get("message", "Missing user welcome"))
                     connected_at = time.monotonic()
                     self._control(socket, welcome)
             except Exception as error:

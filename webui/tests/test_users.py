@@ -8,7 +8,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import uuid
@@ -17,19 +16,18 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
+from test_support import PostgresTestDatabase
 
 
 class UserIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.storage = tempfile.TemporaryDirectory(prefix="little-acre-users-")
+        cls.database = PostgresTestDatabase()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             cls.port = listener.getsockname()[1]
         cls.base = f"http://127.0.0.1:{cls.port}"
-        env = os.environ.copy()
-        env.pop("POSTGRES_HOST", None)
-        env["SQLITE_PATH"] = str(Path(cls.storage.name) / "users.sqlite3")
+        env = cls.database.env
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(cls.port)],
             cwd=Path(__file__).resolve().parents[1],
@@ -47,14 +45,14 @@ class UserIntegrationTests(unittest.TestCase):
                 time.sleep(0.1)
         cls.server.terminate()
         cls.server.wait(timeout=5)
-        cls.storage.cleanup()
+        cls.database.cleanup()
         raise RuntimeError("Test API did not start")
 
     @classmethod
     def tearDownClass(cls):
         cls.server.terminate()
         cls.server.wait(timeout=5)
-        cls.storage.cleanup()
+        cls.database.cleanup()
 
     def setUp(self):
         self.user_id = f"test-{uuid.uuid4().hex[:10]}"
@@ -152,7 +150,7 @@ class UserIntegrationTests(unittest.TestCase):
 
     def test_npc_receives_expanded_world_and_can_enter_extension(self):
         room = f"npc-world-{uuid.uuid4().hex[:10]}"
-        with connect(f"ws://127.0.0.1:{self.port}/ws/npc/{room}?npc_id=world-check&name=Scout&character=xinghe", open_timeout=3) as npc:
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=xinghe", open_timeout=3) as npc:
             welcome = json.loads(npc.recv(timeout=3))
             self.assertEqual(welcome["world"], {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1})
             json.loads(npc.recv(timeout=3))
@@ -169,6 +167,95 @@ class UserIntegrationTests(unittest.TestCase):
             with urlopen(self.base + path, timeout=3) as response:
                 self.assertEqual(response.status, 200)
                 self.assertIn("Little Acre", response.read().decode())
+
+
+    def api_as(self, method, path, data=None, user_id=None):
+        request = Request(self.base + path, data=None if data is None else json.dumps(data).encode(),
+                          headers={"Content-Type": "application/json", "X-User-Id": user_id or self.user_id}, method=method)
+        try:
+            response = urlopen(request, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, json.loads(response.read())
+
+    def receive_type(self, client, kind):
+        for _ in range(30):
+            event = json.loads(client.recv(timeout=3))
+            if event["type"] == kind:
+                return event
+        self.fail("Missing event " + kind)
+
+    def test_all_profiles_have_persistent_interchangeable_skins(self):
+        skins = self.api(path="/api/skins")[1]
+        self.assertEqual(len(skins), 16)
+        self.assertEqual(self.api_as("GET", "/api/me")[1]["skin_id"], "farmer-0")
+        path = f"/api/admin/users/{self.user_id}"
+        self.assertEqual(self.api("PATCH", path, {"skin_id": "resident-xinghe"})[0], 200)
+        with self.socket() as player:
+            welcome = json.loads(player.recv(timeout=3))
+            self.assertEqual(welcome["player"]["skinId"], "resident-xinghe")
+            self.assertNotIn("kind", welcome["player"])
+            self.assertIsNotNone(welcome["inventory"])
+            self.receive_type(player, "state")
+            self.assertEqual(self.api_as("PATCH", "/api/me", {"skin_id": "farmer-2"})[0], 200)
+            state = self.receive_type(player, "state")
+            self.assertEqual(state["players"][self.user_id]["skinId"], "farmer-2")
+        self.assertEqual(self.api_as("PATCH", "/api/me", {"skin_id": "missing"})[0], 400)
+        self.assertEqual(self.api_as("PATCH", "/api/me", {"active": False})[0], 422)
+        self.assertEqual(self.api_as("GET", "/api/me", user_id="xinghe")[1]["skin_id"], "resident-xinghe")
+        # The same public profile API can change an automated resident's appearance.
+        self.assertEqual(self.api_as("PATCH", "/api/me", {"skin_id": "farmer-1"}, "xinghe")[0], 200)
+        self.assertEqual(self.api_as("PATCH", "/api/me", {"skin_id": "resident-xinghe"}, "xinghe")[0], 200)
+
+    def test_http_and_websocket_share_actions_inventory_and_disabled_checks(self):
+        with self.socket() as player:
+            welcome = json.loads(player.recv(timeout=3))
+            self.receive_type(player, "state")
+            status, result = self.api_as("POST", "/api/me/actions?room_id=test", {"type": "move", "x": 400, "y": 300})
+            self.assertEqual(status, 200)
+            self.assertEqual(result["player"]["id"], welcome["playerId"])
+            self.assertEqual(self.receive_type(player, "player")["player"]["x"], 400)
+            for action in ("hoe", "seed"):
+                status, result = self.api_as("POST", "/api/me/actions?room_id=test", {"type": "plot", "action": action, "x": 20, "y": 20})
+                self.assertEqual(status, 200)
+                self.receive_type(player, "plot")
+            inventory = self.receive_type(player, "inventory")["inventory"]
+            self.assertEqual(next(s["quantity"] for s in inventory["slots"] if s and s["itemId"] == "turnip_seed"), 11)
+            self.assertEqual(self.api_as("GET", "/api/me/inventory")[1], inventory)
+            self.assertEqual(self.api_as("POST", "/api/me/actions?room_id=test", {"type": "plot", "action": "seed", "x": 20, "y": 20})[0], 409)
+            self.assertEqual(self.api_as("POST", "/api/me/actions", {"type": "move", "x": float("nan")})[0], 400)
+            self.assertEqual(self.api_as("POST", "/api/me/actions", {"type": "inventory", "action": "sort", "quantity": 999})[0], 422)
+            self.assertEqual(self.api_as("POST", "/api/me/actions", {"type": "plot", "action": "hoe", "x": 2.5, "y": 3})[0], 400)
+        self.api("PATCH", f"/api/admin/users/{self.user_id}", {"active": False})
+        for path in ("/api/me", "/api/me/inventory"):
+            self.assertEqual(self.api_as("GET", path)[0], 403)
+        self.assertEqual(self.api_as("POST", "/api/me/actions", {"type": "reset"})[0], 403)
+
+    def test_multiple_connections_share_one_actor_and_disconnect_independently(self):
+        with self.socket() as first:
+            welcome = json.loads(first.recv(timeout=3))
+            self.receive_type(first, "state")
+            with self.socket() as second:
+                other = json.loads(second.recv(timeout=3))
+                self.assertEqual(other["playerId"], welcome["playerId"])
+                self.assertNotEqual(other["connectionId"], welcome["connectionId"])
+                state = self.receive_type(second, "state")
+                self.assertEqual(sum(p["userId"] == self.user_id for p in state["players"].values()), 1)
+            # First connection remains valid after the other tab closes.
+            first.send(json.dumps({"type": "move", "x": 450, "y": 320}))
+            self.assertEqual(self.receive_type(first, "player")["player"]["x"], 450)
+            self.assertTrue(self.current()["online"])
+        self.assertFalse(self.current()["online"])
+        with self.socket() as returning:
+            self.assertEqual(json.loads(returning.recv(timeout=3))["playerId"], self.user_id)
+
+    def test_http_actor_can_leave_without_leaking_a_room_entity(self):
+        room = "api-" + self.user_id
+        self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room}", {"type": "move", "x": 200, "y": 200})[0], 200)
+        self.assertIn(self.user_id, self.api(path=f"/api/rooms/{room}")[1]["players"])
+        self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room}", {"type": "leave"})[0], 200)
+        self.assertEqual(self.api(path=f"/api/rooms/{room}")[1]["players"], {})
 
 
 if __name__ == "__main__":

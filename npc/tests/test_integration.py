@@ -6,7 +6,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import uuid
@@ -21,6 +20,7 @@ from websockets.sync.client import connect
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from npc.service import NpcService, Settings
 from npc.behavior import Resident
+from webui.test_support import PostgresTestDatabase
 
 TEST_RESIDENTS = (Resident("test-one", "测试住民一"), Resident("test-two", "测试住民二"))
 
@@ -28,7 +28,7 @@ TEST_RESIDENTS = (Resident("test-one", "测试住民一"), Resident("test-two", 
 class NpcIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.storage = tempfile.TemporaryDirectory()
+        cls.database = PostgresTestDatabase()
         with socket.socket() as candidate:
             candidate.bind(("127.0.0.1", 0))
             cls.port = candidate.getsockname()[1]
@@ -38,12 +38,10 @@ class NpcIntegrationTests(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        env = os.environ.copy()
-        env.pop("POSTGRES_HOST", None)
-        env["SQLITE_PATH"] = str(Path(cls.storage.name) / "users.sqlite3")
+        env = cls.database.env
         cls.server = subprocess.Popen(
             [sys.executable, "-c",
-             "import main, uvicorn; main.NPC_CHARACTERS = ('test-one', 'test-two'); "
+             "import main, uvicorn; "
              f"uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
             cwd=Path(__file__).resolve().parents[2] / "webui", env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -64,7 +62,7 @@ class NpcIntegrationTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.terminate()
         cls.server.wait(timeout=5)
-        cls.storage.cleanup()
+        cls.database.cleanup()
 
     def setUp(self):
         # Fixture residents exist in test processes only, never in the game roster.
@@ -78,8 +76,8 @@ class NpcIntegrationTests(unittest.TestCase):
             return json.load(response)
 
     def npc(self, **overrides):
-        params = {"npc_id": "test-one", "name": "测试住民一", "character": "test-one", **overrides}
-        return connect(f"{self.ws_base}/ws/npc/{self.room}?{urlencode(params)}", proxy=None, open_timeout=3)
+        params = {"user_id": "test-one", **overrides}
+        return connect(f"{self.ws_base}/ws/{self.room}?{urlencode(params)}", proxy=None, open_timeout=3)
 
     def receive_until(self, client, predicate, timeout=5):
         deadline = time.monotonic() + timeout
@@ -89,41 +87,31 @@ class NpcIntegrationTests(unittest.TestCase):
                 return message
         self.fail("Expected WebSocket event did not arrive")
 
-    def test_identity_validation_duplicate_movement_and_permissions(self):
-        before = self.users()
-        for overrides in ({"npc_id": "bad id"}, {"name": " "}, {"character": "missing"}):
-            with self.npc(**overrides) as invalid:
-                self.assertEqual(json.loads(invalid.recv(timeout=3))["type"], "error")
+    def test_shared_identity_inventory_and_farming_permissions(self):
+        with self.npc(user_id="bad id") as invalid:
+            self.assertEqual(json.loads(invalid.recv(timeout=3))["type"], "error")
         with self.npc() as npc:
             welcome = json.loads(npc.recv(timeout=3))
-            self.assertEqual(welcome["playerId"], "npc:test-one")
-            self.assertIsNone(welcome["userId"])
-            self.assertEqual(welcome["player"]["kind"], "npc")
-            self.assertEqual(json.loads(npc.recv(timeout=3))["type"], "state")
+            self.assertEqual(welcome["userId"], "test-one")
+            self.assertEqual(welcome["playerId"], "test-one")
+            self.assertIsNotNone(welcome["inventory"])
+            self.assertIn("skinId", welcome["player"])
+            self.receive_until(npc, lambda m: m["type"] == "state")
+            # Another client observes the same identity, rather than a second actor.
             with self.npc() as duplicate:
-                self.assertEqual(json.loads(duplicate.recv(timeout=3))["message"], "NPC already controlled")
-            # Invalid messages don't kill the controller or corrupt world state.
-            for payload in ('{', '[]', '{"type":"move","x":"bad"}',
-                            '{"type":"move","x":NaN}', '{"type":"move","facing":{}}'):
+                self.assertEqual(json.loads(duplicate.recv(timeout=3))["playerId"], "test-one")
+                self.assertEqual(len(json.loads(duplicate.recv(timeout=3))["players"]), 1)
+            for payload in ('{', '[]', '{"type":"move","x":"bad"}', '{"type":"move","x":NaN}'):
                 npc.send(payload)
-            npc.send(json.dumps({"type": "plot", "x": 1, "y": 1, "action": "hoe"}))
-            npc.send(json.dumps({"type": "reset"}))
+            for action in ("hoe", "seed"):
+                npc.send(json.dumps({"type": "plot", "action": action, "x": 8, "y": 7}))
+                self.receive_until(npc, lambda m: m["type"] == "plot")
+            inventory = self.receive_until(npc, lambda m: m["type"] == "inventory")["inventory"]
+            self.assertEqual(next(s["quantity"] for s in inventory["slots"] if s and s["itemId"] == "turnip_seed"), 11)
+            self.assertTrue(next(u for u in self.users() if u["user_id"] == "test-one")["online"])
             npc.send(json.dumps({"type": "move", "x": -99, "y": 9999, "facing": "right", "moving": True}))
             move = self.receive_until(npc, lambda m: m["type"] == "player")["player"]
-            world = welcome["world"]
-            margin = world["borderTiles"] * world["tileSize"] + world["tileSize"] / 2
-            self.assertEqual((move["x"], move["y"]), (margin, world["height"] * world["tileSize"] - margin))
-            with connect(f"{self.ws_base}/ws/{self.room}?user_id=observer-{self.room}", proxy=None) as observer:
-                json.loads(observer.recv(timeout=3))
-                state = json.loads(observer.recv(timeout=3))
-                self.assertEqual(state["plots"], {})
-                self.assertEqual(len(state["players"]), 2)
-                # NPCs never create users or appear in the user's online status.
-                added = [u for u in self.users() if u["user_id"] not in {u["user_id"] for u in before}]
-                self.assertEqual(len(added), 1)
-                self.assertTrue(added[0]["online"])
-        with self.npc() as replacement:
-            self.assertEqual(json.loads(replacement.recv(timeout=3))["type"], "welcome")
+            self.assertEqual((move["x"], move["y"]), (48, 1488))
 
     def test_all_resident_threads_move_and_disconnect_cleanly(self):
         total = len(TEST_RESIDENTS)
@@ -141,12 +129,12 @@ class NpcIntegrationTests(unittest.TestCase):
                     message = json.loads(observer.recv(timeout=3))
                     entities = [message["player"]] if message["type"] == "player" else message.get("players", {}).values()
                     for entity in entities:
-                        if entity.get("kind") != "npc":
+                        if entity["userId"] not in {r.id for r in TEST_RESIDENTS}:
                             continue
                         self.assertTrue(margin <= entity["x"] <= world["width"] * world["tileSize"] - margin
                                         and margin <= entity["y"] <= world["height"] * world["tileSize"] - margin)
                         (moved if entity["moving"] else idle).add(entity["id"])
-                self.assertEqual(moved, {f"npc:{resident.id}" for resident in TEST_RESIDENTS})
+                self.assertEqual(moved, {resident.id for resident in TEST_RESIDENTS})
                 self.assertEqual(len(idle), total)
                 status = service.status()
                 self.assertEqual(status["status"], "ok")
@@ -154,12 +142,12 @@ class NpcIntegrationTests(unittest.TestCase):
                 self.assertTrue(all(n["connections"] == 1 and n["last_error"] is None for n in status["npcs"]))
                 self.assertEqual(len({c.ident for c in service.controllers}), total)
                 self.assertTrue(all(c.is_alive() for c in service.controllers))
-                self.assertEqual(len(self.users()), before)
+                self.assertTrue({r.id for r in TEST_RESIDENTS}.issubset({u["user_id"] for u in self.users()}))
             finally:
                 service.stop()
             self.assertTrue(all(not c.is_alive() for c in service.controllers))
             self.receive_until(observer, lambda m: m["type"] == "state" and
-                               not any(p.get("kind") == "npc" for p in m["players"].values()))
+                               not any(p["userId"] in {r.id for r in TEST_RESIDENTS} for p in m["players"].values()))
 
     def test_workers_reconnect_after_server_restart(self):
         service = NpcService(Settings(game_url=self.ws_base, room=self.room, count=2))

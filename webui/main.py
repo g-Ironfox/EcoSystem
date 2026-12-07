@@ -4,21 +4,20 @@ import json
 import math
 import os
 import re
-import sqlite3
 import time
-import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from psycopg import sql
 
+from database import db_session, execute
 from map_data import DEFAULT_MAP, MapSave
 from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
 
@@ -28,9 +27,9 @@ MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] /
 rooms: dict[str, dict[str, Any]] = {}
 webui_dir = Path(__file__).parent
 frontend_dist = webui_dir / "frontend" / "dist"
-sqlite_path = Path(os.environ.get("SQLITE_PATH", str(webui_dir / "data" / "users.sqlite3")))
+SKINS = json.loads((webui_dir / "frontend/src/assets/skins.json").read_text(encoding="utf-8"))
+RESIDENTS = json.loads((webui_dir / "residents.json").read_text(encoding="utf-8"))
 USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-NPC_CHARACTERS = ("xinghe", "xiling", "shuoye", "xingtai", "lisui", "chengyu", "feixian", "lingsha", "yuejian", "feiyu", "youbai", "canglin")
 FACINGS = {"up", "down", "left", "right"}
 
 
@@ -38,47 +37,25 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-@contextmanager
-def db_session() -> Iterator[Any]:
-    if os.environ.get("POSTGRES_HOST"):
-        import psycopg
-        from psycopg.rows import dict_row
-
-        with psycopg.connect(
-            host=os.environ["POSTGRES_HOST"],
-            port=os.environ.get("POSTGRES_PORT", "5432"),
-            user=os.environ["POSTGRES_USER"],
-            password=os.environ["POSTGRES_PASSWORD"],
-            dbname=os.environ.get("POSTGRES_DB", "aaagora"),
-            row_factory=dict_row,
-        ) as connection:
-            yield connection
-    else:
-        sqlite_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(sqlite_path)
-        connection.row_factory = sqlite3.Row
-        try:
-            yield connection
-            connection.commit()
-        finally:
-            connection.close()
-
-
-def execute(connection: Any, query: str, params: tuple[Any, ...] = ()) -> Any:
-    if isinstance(connection, sqlite3.Connection):
-        query = query.replace("%s", "?")
-    return connection.execute(query, params)
-
-
 def initialize_database() -> None:
     with db_session() as connection:
+        execute(connection, "SELECT pg_advisory_xact_lock(7261207)")
+        schema = os.environ.get("POSTGRES_SCHEMA", "public")
+        if schema != "public":
+            connection.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema)))
         execute(connection, """CREATE TABLE IF NOT EXISTS users (
             user_id TEXT PRIMARY KEY,
             display_name TEXT NOT NULL,
+            skin_id TEXT NOT NULL DEFAULT 'farmer-0',
             active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TEXT NOT NULL,
             last_seen TEXT NOT NULL
         )""")
+        execute(connection, "ALTER TABLE users ADD COLUMN IF NOT EXISTS skin_id TEXT NOT NULL DEFAULT 'farmer-0'")
+        # Existing profiles, inventories and maps are retained; bootstrap only missing residents.
+        for resident in RESIDENTS:
+            execute(connection, "INSERT INTO users (user_id, display_name, skin_id, active, created_at, last_seen) VALUES (%s, %s, %s, TRUE, %s, %s) ON CONFLICT (user_id) DO NOTHING",
+                    (resident["user_id"], resident["display_name"], resident["skin_id"], utc_now(), utc_now()))
         execute(connection, """CREATE TABLE IF NOT EXISTS user_inventories (
             user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
             body TEXT NOT NULL,
@@ -110,18 +87,15 @@ def ensure_user(user_id: str) -> dict[str, Any]:
     now = utc_now()
     with db_session() as connection:
         execute(connection, "INSERT INTO users (user_id, display_name, active, created_at, last_seen) VALUES (%s, %s, TRUE, %s, %s) ON CONFLICT (user_id) DO UPDATE SET last_seen = EXCLUDED.last_seen", (user_id, f"Farmer {user_id[:8]}", now, now))
-        return dict(execute(connection, "SELECT user_id, display_name, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
+        return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
 def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False) -> dict[str, Any]:
     with db_session() as connection:
         # Serialize read/modify/write across tabs and server connections.
-        if isinstance(connection, sqlite3.Connection):
-            execute(connection, "BEGIN IMMEDIATE")
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
                 (user_id, json.dumps(starter_slots()), utc_now()))
-        lock = "" if isinstance(connection, sqlite3.Connection) else " FOR UPDATE"
-        row = execute(connection, "SELECT body FROM user_inventories WHERE user_id = %s" + lock, (user_id,)).fetchone()
+        row = execute(connection, "SELECT body FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
         slots = json.loads(row["body"])
         if item_id is not None or sort:
             slots = sort_slots(slots) if sort else change_item(slots, item_id, delta)
@@ -131,30 +105,34 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
 
 
 async def sync_inventory(user_id: str) -> None:
-    # Inventory belongs to the identity, including tabs in different farm rooms.
     for room in tuple(rooms.values()):
-        for actor_id, actor in tuple(room["players"].items()):
-            if actor["userId"] == user_id:
-                active_socket = room["player_sockets"].get(actor_id)
-                if active_socket:
-                    try:
-                        await active_socket.send_json({"type": "inventory", "inventory": user_inventory(user_id)})
-                    except (RuntimeError, WebSocketDisconnect, OSError):
-                        pass
+        for active_socket in tuple(room["player_sockets"].get(user_id, set())):
+            try:
+                await active_socket.send_json({"type": "inventory", "inventory": user_inventory(user_id)})
+            except (RuntimeError, WebSocketDisconnect, OSError):
+                pass
+
+
+def validate_skin(skin_id: str) -> str:
+    if skin_id not in SKINS:
+        raise HTTPException(400, "Unknown skin_id")
+    return skin_id
 
 
 class UserCreate(BaseModel):
     user_id: str = Field(min_length=1, max_length=64)
     display_name: str = Field(min_length=1, max_length=32)
+    skin_id: str = "farmer-0"
 
 
 class UserUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=32)
     active: bool | None = None
+    skin_id: str | None = None
 
 
 def get_room(room_id: str) -> dict[str, Any]:
-    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "plots": {}, "sockets": set()})
+    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "plots": {}, "sockets": set(), "api_players": set()})
 
 
 def public_state(room_id: str) -> dict[str, Any]:
@@ -174,27 +152,25 @@ async def broadcast(room_id: str, message: dict[str, Any]) -> None:
 
 async def disconnect_user(user_id: str, reason: str) -> None:
     for room_id, room in tuple(rooms.items()):
-        removed = []
-        for player_id, player in tuple(room["players"].items()):
-            if player["userId"] == user_id:
-                active_socket = room["player_sockets"].pop(player_id, None)
-                room["players"].pop(player_id, None)
-                if active_socket:
-                    room["sockets"].discard(active_socket)
-                    removed.append(active_socket)
-        for active_socket in removed:
+        room["api_players"].discard(user_id)
+        removed = room["player_sockets"].pop(user_id, set())
+        changed = room["players"].pop(user_id, None) is not None
+        for active_socket in tuple(removed):
+            room["sockets"].discard(active_socket)
             try:
                 await active_socket.send_json({"type": "error", "message": reason})
                 await active_socket.close(code=1008, reason=reason)
             except (RuntimeError, WebSocketDisconnect, OSError):
                 pass
-        if removed:
+        if changed:
             await broadcast(room_id, public_state(room_id))
 
 
 @app.get("/api/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "game": "little-acre"}
+    with db_session() as connection:
+        execute(connection, "SELECT 1")
+    return {"status": "ok", "game": "little-acre", "database": "postgresql"}
 
 
 @app.get("/api/world")
@@ -241,9 +217,9 @@ async def save_map(body: MapSave) -> dict[str, Any]:
 
 @app.get("/api/admin/users")
 async def list_users() -> list[dict[str, Any]]:
-    online_ids = {player["userId"] for room in rooms.values() for player in room["players"].values()}
+    online_ids = {user_id for room in rooms.values() for user_id, sockets in room["player_sockets"].items() if sockets}
     with db_session() as connection:
-        rows = execute(connection, "SELECT user_id, display_name, active, created_at, last_seen FROM users ORDER BY last_seen DESC, user_id").fetchall()
+        rows = execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users ORDER BY last_seen DESC, user_id").fetchall()
     result = []
     for row in rows:
         user = dict(row)
@@ -256,18 +232,19 @@ async def list_users() -> list[dict[str, Any]]:
 @app.post("/api/admin/users", status_code=201)
 async def create_user(body: UserCreate) -> dict[str, Any]:
     validate_user_id(body.user_id)
+    validate_skin(body.skin_id)
     display_name = body.display_name.strip()
     if not display_name:
         raise HTTPException(400, "display_name cannot be blank")
     now = utc_now()
     with db_session() as connection:
         try:
-            execute(connection, "INSERT INTO users (user_id, display_name, active, created_at, last_seen) VALUES (%s, %s, TRUE, %s, %s)", (body.user_id, display_name, now, now))
+            execute(connection, "INSERT INTO users (user_id, display_name, skin_id, active, created_at, last_seen) VALUES (%s, %s, %s, TRUE, %s, %s)", (body.user_id, display_name, body.skin_id, now, now))
         except Exception as error:
             if "unique" in str(error).lower() or "duplicate" in str(error).lower():
                 raise HTTPException(409, "user_id already exists") from error
             raise
-        row = execute(connection, "SELECT user_id, display_name, active, created_at, last_seen FROM users WHERE user_id = %s", (body.user_id,)).fetchone()
+        row = execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (body.user_id,)).fetchone()
     return {**dict(row), "active": bool(row["active"]), "online": False}
 
 
@@ -283,12 +260,14 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
         changes["display_name"] = changes["display_name"].strip()
         if not changes["display_name"]:
             raise HTTPException(400, "display_name cannot be blank")
+    if "skin_id" in changes:
+        validate_skin(changes["skin_id"])
     assignments = ", ".join(f"{field} = %s" for field in changes)
     with db_session() as connection:
         cursor = execute(connection, f"UPDATE users SET {assignments} WHERE user_id = %s", (*changes.values(), user_id))
         if cursor.rowcount == 0:
             raise HTTPException(404, "User not found")
-        row = execute(connection, "SELECT user_id, display_name, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone()
+        row = execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone()
     if changes.get("active") is False:
         await disconnect_user(user_id, "User disabled")
     for room_id, room in tuple(rooms.items()):
@@ -299,9 +278,12 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
             if "display_name" in changes:
                 player["name"] = changes["display_name"]
                 changed = True
+            if "skin_id" in changes:
+                player["skinId"] = changes["skin_id"]
+                changed = True
         if changed:
             await broadcast(room_id, public_state(room_id))
-    online = any(player["userId"] == user_id for room in rooms.values() for player in room["players"].values())
+    online = any(room["player_sockets"].get(user_id) for room in rooms.values())
     return {**dict(row), "active": bool(row["active"]), "online": online}
 
 
@@ -309,7 +291,6 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
 async def delete_user(user_id: str) -> dict[str, bool]:
     validate_user_id(user_id)
     with db_session() as connection:
-        execute(connection, "DELETE FROM user_inventories WHERE user_id = %s", (user_id,))
         cursor = execute(connection, "DELETE FROM users WHERE user_id = %s", (user_id,))
         if cursor.rowcount == 0:
             raise HTTPException(404, "User not found")
@@ -339,120 +320,183 @@ def move_player(player: dict[str, Any], message: dict[str, Any]) -> bool:
     return True
 
 
-async def serve_actor(socket: WebSocket, room_id: str, player: dict[str, Any]) -> None:
+
+
+
+class ProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str | None = Field(default=None, min_length=1, max_length=32)
+    skin_id: str | None = None
+
+
+class GameAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["move", "plot", "inventory", "reset", "leave"]
+    x: float | None = None
+    y: float | None = None
+    facing: str | None = None
+    moving: bool = False
+    action: str | None = None
+
+
+def request_user(request: Request) -> dict[str, Any]:
+    user_id = request.headers.get("X-User-Id") or request.query_params.get("user_id", "")
+    user = ensure_user(user_id)
+    if not user["active"]:
+        raise HTTPException(403, "User disabled")
+    return user
+
+
+@app.get("/api/skins")
+async def list_skins() -> list[dict[str, Any]]:
+    return [{"skinId": skin_id, **skin} for skin_id, skin in SKINS.items()]
+
+
+@app.get("/api/me")
+async def me(request: Request) -> dict[str, Any]:
+    return request_user(request)
+
+
+@app.patch("/api/me")
+async def edit_me(request: Request, body: ProfileUpdate) -> dict[str, Any]:
+    user = request_user(request)
+    return await update_user(user["user_id"], UserUpdate(**body.model_dump(exclude_unset=True)))
+
+
+@app.get("/api/me/inventory")
+async def my_inventory(request: Request) -> dict[str, Any]:
+    return user_inventory(request_user(request)["user_id"])
+
+
+@app.get("/api/rooms/{room_id}")
+async def room_state(room_id: str) -> dict[str, Any]:
+    validate_user_id(room_id)
+    return public_state(room_id)
+
+
+def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
     room = get_room(room_id)
-    player_id = player["id"]
-    room["player_sockets"][player_id] = socket
-    room["players"][player_id] = player
-    try:
-        inventory = user_inventory(player["userId"]) if player["kind"] == "player" else None
-        await socket.send_json({
-            "inventory": inventory,
-            "type": "welcome", "playerId": player_id, "userId": player["userId"],
-            "displayName": player["name"], "world": WORLD, "player": player, **load_map(),
-        })
-        # Subscribe only after welcome, even when several controllers join together.
-        room["sockets"].add(socket)
+    return room["players"].setdefault(user["user_id"], {
+        "id": user["user_id"], "userId": user["user_id"],
+        "name": user["display_name"], "skinId": user["skin_id"],
+        "x": WORLD["tileSize"] * 8, "y": WORLD["tileSize"] * 6,
+        "facing": "down", "moving": False,
+    })
+
+
+async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None) -> dict[str, Any]:
+    room = get_room(room_id)
+    kind = message["type"]
+    if kind == "move":
+        if not move_player(player, message):
+            raise HTTPException(400, "Invalid movement")
+        await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
+        return {"player": player}
+    if kind == "inventory":
+        if message.get("action") != "sort":
+            raise HTTPException(400, "Unknown inventory action")
+        inventory = user_inventory(player["userId"], sort=True)
+        await sync_inventory(player["userId"])
+        return {"inventory": inventory}
+    if kind == "reset":
+        room["plots"].clear()
         await broadcast(room_id, public_state(room_id))
-        while True:
-            try:
-                message = await socket.receive_json()
-            except (ValueError, TypeError):
-                continue
-            if room["player_sockets"].get(player_id) is not socket:
-                break
-            if not isinstance(message, dict):
-                continue
-            kind = message.get("type")
-            if kind == "move":
-                if move_player(player, message):
-                    await broadcast(room_id, {"type": "player", "player": player})
-            elif player["kind"] == "npc":
-                # NPC controllers may move their own actor; farming stays with users.
-                continue
-            elif kind == "inventory":
-                if message.get("action") == "sort":
-                    user_inventory(player["userId"], sort=True)
-                    await sync_inventory(player["userId"])
-            elif kind == "plot":
-                try:
-                    x, y = int(message.get("x", -1)), int(message.get("y", -1))
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if WORLD["borderTiles"] <= x < WORLD["width"] - WORLD["borderTiles"] and WORLD["borderTiles"] <= y < WORLD["height"] - WORLD["borderTiles"]:
-                    key = f"{x},{y}"
-                    action = message.get("action")
-                    plot = dict(room["plots"].get(key, {"x": x, "y": y}))
-                    inventory = None
-                    feedback = ""
-                    try:
-                        if action == "hoe":
-                            if plot.get("seed"):
-                                raise InventoryError("这里已经种下作物，请成熟后用收获工具采收")
-                            plot["tilled"] = not plot.get("tilled", False)
-                            if not plot["tilled"]:
-                                plot.pop("watered", None)
-                            feedback = "开垦了一块土地" if plot["tilled"] else "土地恢复原样"
-                        elif action in ("water", "seed", "harvest"):
-                            if not plot.get("tilled"):
-                                raise InventoryError("先用锄头开垦土地")
-                            if action == "water":
-                                plot["watered"] = True
-                                if plot.get("seed") and not plot.get("maturesAt"):
-                                    plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
-                                feedback = "作物喝饱水啦"
-                            elif action == "seed":
-                                if plot.get("seed"):
-                                    raise InventoryError("这块土地已经播种了")
-                                inventory = user_inventory(player["userId"], "turnip_seed", -1)
-                                plot["seed"] = "turnip"
-                                if plot.get("watered"):
-                                    plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
-                                feedback = "播下了 1 颗芜菁种子"
-                            else:
-                                if not plot.get("seed"):
-                                    raise InventoryError("这里没有可以收获的作物")
-                                if not plot.get("maturesAt"):
-                                    raise InventoryError("先给作物浇水，它才能长大")
-                                if time.time() * 1000 < plot["maturesAt"]:
-                                    raise InventoryError("作物还没成熟，请稍等片刻")
-                                inventory = user_inventory(player["userId"], "turnip", 1)
-                                for field in ("seed", "watered", "maturesAt"):
-                                    plot.pop(field, None)
-                                feedback = "收获了 1 个芜菁，已放入背包"
-                        else:
-                            continue
-                    except InventoryError as error:
-                        await socket.send_json({"type": "action_result", "message": str(error)})
-                        continue
-                    # Commit the plot before yielding, so another tab cannot harvest twice.
-                    room["plots"][key] = plot
-                    await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player_id, "message": feedback})
-                    if inventory is not None:
-                        await sync_inventory(player["userId"])
-            elif kind == "reset":
-                room["plots"].clear()
-                await broadcast(room_id, public_state(room_id))
-    except (WebSocketDisconnect, OSError):
-        pass
-    finally:
-        room["sockets"].discard(socket)
-        # An old connection must never remove a replacement controller.
-        if room["player_sockets"].get(player_id) is socket:
-            room["player_sockets"].pop(player_id, None)
-            room["players"].pop(player_id, None)
+        return {"plots": {}}
+    if kind == "leave":
+        room["api_players"].discard(player["id"])
+        if not room["player_sockets"].get(player["id"]):
+            room["players"].pop(player["id"], None)
             await broadcast(room_id, public_state(room_id))
+        return {"ok": True}
+    if kind != "plot":
+        raise HTTPException(400, "Unknown action")
+    try:
+        raw_x, raw_y = message.get("x", -1), message.get("y", -1)
+        x, y = int(raw_x), int(raw_y)
+        if x != raw_x or y != raw_y:
+            raise ValueError("Non-integral tile")
+    except (TypeError, ValueError, OverflowError) as error:
+        raise HTTPException(400, "Invalid plot coordinates") from error
+    if WORLD["borderTiles"] <= x < WORLD["width"] - WORLD["borderTiles"] and WORLD["borderTiles"] <= y < WORLD["height"] - WORLD["borderTiles"]:
+        key = f"{x},{y}"
+        action = message.get("action")
+        plot = dict(room["plots"].get(key, {"x": x, "y": y}))
+        inventory = None
+        feedback = ""
+        try:
+            if action == "hoe":
+                if plot.get("seed"):
+                    raise InventoryError("这里已经种下作物，请成熟后用收获工具采收")
+                plot["tilled"] = not plot.get("tilled", False)
+                if not plot["tilled"]:
+                    plot.pop("watered", None)
+                feedback = "开垦了一块土地" if plot["tilled"] else "土地恢复原样"
+            elif action in ("water", "seed", "harvest"):
+                if not plot.get("tilled"):
+                    raise InventoryError("先用锄头开垦土地")
+                if action == "water":
+                    plot["watered"] = True
+                    if plot.get("seed") and not plot.get("maturesAt"):
+                        plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
+                    feedback = "作物喝饱水啦"
+                elif action == "seed":
+                    if plot.get("seed"):
+                        raise InventoryError("这块土地已经播种了")
+                    inventory = user_inventory(player["userId"], "turnip_seed", -1)
+                    plot["seed"] = "turnip"
+                    if plot.get("watered"):
+                        plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
+                    feedback = "播下了 1 颗芜菁种子"
+                else:
+                    if not plot.get("seed"):
+                        raise InventoryError("这里没有可以收获的作物")
+                    if not plot.get("maturesAt"):
+                        raise InventoryError("先给作物浇水，它才能长大")
+                    if time.time() * 1000 < plot["maturesAt"]:
+                        raise InventoryError("作物还没成熟，请稍等片刻")
+                    inventory = user_inventory(player["userId"], "turnip", 1)
+                    for field in ("seed", "watered", "maturesAt"):
+                        plot.pop(field, None)
+                    feedback = "收获了 1 个芜菁，已放入背包"
+            else:
+                raise HTTPException(400, "Unknown plot action")
+        except InventoryError as error:
+            raise HTTPException(409, str(error)) from error
+        # Commit the plot before yielding, so another tab cannot harvest twice.
+        room["plots"][key] = plot
+        await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player["id"], "message": feedback})
+        if inventory is not None:
+            await sync_inventory(player["userId"])
+        return {"plot": plot, "inventory": inventory, "message": feedback}
+    raise HTTPException(400, "Plot outside farm bounds")
+
+
+@app.post("/api/me/actions")
+async def my_action(request: Request, body: GameAction, room_id: str = "meadow") -> dict[str, Any]:
+    validate_user_id(room_id)
+    user = request_user(request)
+    room = get_room(room_id)
+    new_actor = user["user_id"] not in room["players"]
+    player = room_actor(room_id, user)
+    room["api_players"].add(user["user_id"])
+    if new_actor:
+        await broadcast(room_id, public_state(room_id))
+    return await apply_action(room_id, player, body.model_dump(exclude_none=True))
 
 
 @app.websocket("/ws/{room_id}")
 async def room_socket(socket: WebSocket, room_id: str) -> None:
+    import uuid
+    from pydantic import ValidationError
+
     await socket.accept()
-    user_id = socket.query_params.get("user_id", "")
-    if not USER_ID_PATTERN.fullmatch(user_id):
+    user_id = socket.headers.get("X-User-Id") or socket.query_params.get("user_id", "")
+    if not USER_ID_PATTERN.fullmatch(user_id) or not USER_ID_PATTERN.fullmatch(room_id):
         await reject_socket(socket, "Invalid user_id")
         return
     try:
         user = ensure_user(user_id)
+        inventory = user_inventory(user_id) if user["active"] else None
     except Exception:
         await socket.send_json({"type": "error", "message": "Unable to load user"})
         await socket.close(code=1011, reason="Unable to load user")
@@ -460,36 +504,44 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
     if not user["active"]:
         await reject_socket(socket, "User disabled")
         return
-    human_count = sum(p["kind"] == "player" for p in get_room(room_id)["players"].values())
-    await serve_actor(socket, room_id, {
-        "id": uuid.uuid4().hex[:8], "userId": user_id, "kind": "player",
-        "name": user["display_name"], "x": WORLD["tileSize"] * 8, "y": WORLD["tileSize"] * 6,
-        "color": ["#f28c6b", "#71a8d8", "#d8b34e", "#9b80c9"][human_count % 4],
-        "facing": "down", "moving": False,
-    })
-
-
-@app.websocket("/ws/npc/{room_id}")
-async def npc_socket(socket: WebSocket, room_id: str) -> None:
-    await socket.accept()
-    npc_id = socket.query_params.get("npc_id", "")
-    name = socket.query_params.get("name", "").strip()
-    character = socket.query_params.get("character", "")
-    if not USER_ID_PATTERN.fullmatch(npc_id) or not 1 <= len(name) <= 32 or character not in NPC_CHARACTERS:
-        await reject_socket(socket, "Invalid NPC identity")
-        return
-    player_id = f"npc:{npc_id}"
-    if player_id in get_room(room_id)["players"]:
-        await reject_socket(socket, "NPC already controlled")
-        return
-    index = NPC_CHARACTERS.index(character)
-    # Spread residents along the two meadow paths on arrival.
-    await serve_actor(socket, room_id, {
-        "id": player_id, "userId": None, "kind": "npc", "character": character,
-        "name": name, "x": (3 + index % 4 * 3) * WORLD["tileSize"],
-        "y": (5 + index // 4) * WORLD["tileSize"],
-        "color": "#d8b34e", "facing": "down", "moving": False,
-    })
+    room = get_room(room_id)
+    player = room_actor(room_id, user)
+    connection_id = uuid.uuid4().hex
+    try:
+        await socket.send_json({
+            "type": "welcome", "playerId": user_id, "userId": user_id,
+            "connectionId": connection_id, "displayName": user["display_name"],
+            "inventory": inventory, "world": WORLD, "player": player, **load_map(),
+        })
+        room["player_sockets"].setdefault(user_id, set()).add(socket)
+        room["sockets"].add(socket)
+        await broadcast(room_id, public_state(room_id))
+        while True:
+            try:
+                raw = await socket.receive_json()
+                if not isinstance(raw, dict):
+                    continue
+                message = GameAction.model_validate(raw).model_dump(exclude_none=True)
+            except (ValueError, TypeError, ValidationError):
+                continue
+            if socket not in room["player_sockets"].get(user_id, set()):
+                break
+            try:
+                await apply_action(room_id, player, message, connection_id)
+            except HTTPException as error:
+                if error.status_code == 409:
+                    await socket.send_json({"type": "action_result", "message": error.detail})
+    except (WebSocketDisconnect, OSError):
+        pass
+    finally:
+        room["sockets"].discard(socket)
+        connections = room["player_sockets"].get(user_id, set())
+        connections.discard(socket)
+        if not connections:
+            room["player_sockets"].pop(user_id, None)
+            if user_id not in room["api_players"]:
+                room["players"].pop(user_id, None)
+        await broadcast(room_id, public_state(room_id))
 
 
 if frontend_dist.exists():

@@ -2,10 +2,8 @@
 import json
 import os
 import socket
-import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import uuid
@@ -14,6 +12,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
+from test_support import PostgresTestDatabase
 
 from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots
 
@@ -63,8 +62,7 @@ class InventoryRulesTests(unittest.TestCase):
 class InventoryIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.storage = tempfile.TemporaryDirectory(prefix="little-acre-inventory-")
-        cls.database = str(Path(cls.storage.name) / "test.sqlite3")
+        cls.database = PostgresTestDatabase()
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             cls.port = listener.getsockname()[1]
@@ -73,9 +71,7 @@ class InventoryIntegrationTests(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        env = os.environ.copy()
-        env.pop("POSTGRES_HOST", None)
-        env["SQLITE_PATH"] = cls.database
+        env = cls.database.env
         # Only the isolated test process grows crops faster; production stays 60s.
         cls.server = subprocess.Popen(
             [sys.executable, "-c", f"import main, uvicorn; main.GROWTH_SECONDS = 1; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
@@ -98,7 +94,7 @@ class InventoryIntegrationTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.terminate()
         cls.server.wait(timeout=5)
-        cls.storage.cleanup()
+        cls.database.cleanup()
 
     def setUp(self):
         self.user = "bag-" + uuid.uuid4().hex[:10]
@@ -123,8 +119,8 @@ class InventoryIntegrationTests(unittest.TestCase):
         return self.receive(ws, expected)
 
     def replace_slots(self, slots):
-        with sqlite3.connect(self.database) as connection:
-            connection.execute("UPDATE user_inventories SET body = ? WHERE user_id = ?", (json.dumps(slots), self.user))
+        with self.database.connection() as connection:
+            connection.execute("UPDATE user_inventories SET body = %s WHERE user_id = %s", (json.dumps(slots), self.user))
 
     def test_starter_inventory_persistence_restart_isolation_and_delete(self):
         ws, welcome = self.open_player()
@@ -164,6 +160,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             self.assertIn("浇水", self.action(one, "harvest", expected="action_result")["message"])
             # Client-provided grant quantities are ignored; sort only rearranges.
             one.send(json.dumps({"type": "inventory", "action": "sort", "itemId": "turnip_seed", "quantity": 999}))
+            one.send(json.dumps({"type": "inventory", "action": "sort"}))
             self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
             self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
 

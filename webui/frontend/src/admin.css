@@ -43,3 +43,4 @@ td{padding:11px 15px;border-bottom:1px solid #edf0ea;font-size:11px;color:#606b5
 .empty{text-align:center;padding:34px 16px;color:#969e91;font-size:11px}.status-line{min-height:31px;padding:7px 18px;color:#68805f;font-size:10px}.status-line.error{color:#ae5d50}
 .enter-game{display:inline-flex;align-items:center;text-decoration:none}
 @media(max-width:700px){.admin-topbar{height:54px;padding:0 15px}.admin-main{padding:25px 13px 40px}.page-title h1{font-size:23px}.security-notice{padding:10px 11px}.create-section{padding:15px 13px}.create-form{grid-template-columns:1fr;gap:9px}.users-head{padding:14px 13px 11px}th,td{padding:9px 10px}.identity-cell{min-width:150px}.list-legend{gap:8px}.section-head h2{font-size:14px}}
+.skin-select{max-width:150px;padding:4px 6px;border:1px solid #d7dfcf;border-radius:4px;background:#f8faf5;color:#586452;font:inherit;font-size:11px;cursor:pointer}

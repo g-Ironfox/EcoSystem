@@ -1,8 +1,10 @@
 import './admin.css';
+import skins from './assets/skins.json';
 
 type User = {
   user_id: string;
   display_name: string;
+  skin_id: string;
   active: boolean;
   online: boolean;
   created_at: string;
@@ -54,7 +56,26 @@ function render(users: User[]) {
     name.textContent = user.display_name;
     const id = document.createElement('small');
     id.textContent = user.user_id;
-    identityText.append(name, id);
+    const skinSelect = document.createElement('select');
+    skinSelect.className = 'skin-select';
+    skinSelect.setAttribute('aria-label', `${user.display_name}的皮肤`);
+    for (const [skinId, skin] of Object.entries(skins)) {
+      const option = document.createElement('option');
+      option.value = skinId;
+      option.textContent = skin.name;
+      option.selected = skinId === user.skin_id;
+      skinSelect.append(option);
+    }
+    skinSelect.addEventListener('change', async () => {
+      skinSelect.disabled = true;
+      try {
+        await api(`/api/admin/users/${encodeURIComponent(user.user_id)}`, { method: 'PATCH', body: JSON.stringify({ skin_id: skinSelect.value }) });
+        user.skin_id = skinSelect.value;
+        showStatus('皮肤已更新，在线角色已同步');
+      } catch (error) { skinSelect.value = user.skin_id; showStatus(String(error), true); }
+      finally { skinSelect.disabled = false; }
+    });
+    identityText.append(name, id, skinSelect);
     identity.append(avatar, identityText);
 
     const state = document.createElement('td');

@@ -1,0 +1,98 @@
+{
+  "farmer-0": {
+    "name": "暖橙农夫",
+    "framePrefix": "farmer-0",
+    "labelOffsetY": -36,
+    "fixedFacing": null
+  },
+  "farmer-1": {
+    "name": "晴蓝农夫",
+    "framePrefix": "farmer-1",
+    "labelOffsetY": -36,
+    "fixedFacing": null
+  },
+  "farmer-2": {
+    "name": "麦黄农夫",
+    "framePrefix": "farmer-2",
+    "labelOffsetY": -36,
+    "fixedFacing": null
+  },
+  "farmer-3": {
+    "name": "浅紫农夫",
+    "framePrefix": "farmer-3",
+    "labelOffsetY": -36,
+    "fixedFacing": null
+  },
+  "resident-xinghe": {
+    "name": "杏禾",
+    "framePrefix": "resident-48-xinghe",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-xiling": {
+    "name": "汐铃",
+    "framePrefix": "resident-48-xiling",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-shuoye": {
+    "name": "朔野",
+    "framePrefix": "resident-48-shuoye",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-xingtai": {
+    "name": "星苔",
+    "framePrefix": "resident-48-xingtai",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-lisui": {
+    "name": "栗穗",
+    "framePrefix": "resident-48-lisui",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-chengyu": {
+    "name": "澄雨",
+    "framePrefix": "resident-48-chengyu",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-feixian": {
+    "name": "绯弦",
+    "framePrefix": "resident-48-feixian",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-lingsha": {
+    "name": "铃砂",
+    "framePrefix": "resident-48-lingsha",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-yuejian": {
+    "name": "月见",
+    "framePrefix": "resident-48-yuejian",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-feiyu": {
+    "name": "绯羽",
+    "framePrefix": "resident-48-feiyu",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-youbai": {
+    "name": "柚白",
+    "framePrefix": "resident-48-youbai",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  },
+  "resident-canglin": {
+    "name": "苍凛",
+    "framePrefix": "resident-48-canglin",
+    "labelOffsetY": -52,
+    "fixedFacing": "down"
+  }
+}

@@ -16,7 +16,7 @@
 
 ## Docker 部署
 
-Docker Compose 默认构建生产镜像，启动 FastAPI 并托管已构建的前端；PostgreSQL 数据保存在 `data/postgres`，使用 SQLite 时数据保存在 `data/sqlite`。启动前确认根目录 `.env` 已配置 `POSTGRES_USER` 和强密码 `POSTGRES_PASSWORD`（可从 `.env.example` 复制并修改）。
+Docker Compose 默认构建生产镜像，启动 FastAPI 并托管已构建的前端；PostgreSQL 数据保存在 `data/postgres`。所有用户、背包和地图统一使用 PostgreSQL。启动前确认根目录 `.env` 已配置 `POSTGRES_USER` 和强密码 `POSTGRES_PASSWORD`（可从 `.env.example` 复制并修改）。
 
 ```powershell
 docker compose up -d --build
@@ -48,7 +48,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 十二位原有 NPC 已重新接入，`NPC_COUNT` 默认值为 `12`，每位住民由独立线程控制并在农场随机走动。
 
-独立的 Python NPC 服务通过 WebSocket 接入游戏：一位住民对应一个控制线程，支持随机走动、断线重连与正常退出。十二位角色名单在 `npc/behavior.py`，后端允许的角色 ID 在 `webui/main.py`。
+独立的 Python NPC 服务通过 WebSocket 接入游戏：一位住民对应一个控制线程，支持随机走动、断线重连与正常退出。十二位角色名单在 `npc/behavior.py`，后端首次建档名单在 `webui/residents.json`。
 
 容器继续使用固定名称的 `net_bridge` 网络；`npc_aaagora` 通过 `ws://webui_aaagora:8000` 与游戏通信。
 
@@ -86,11 +86,42 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 - 已播种的土地不能再次播种或用锄头覆盖；背包满时收获失败，作物留在田里。收获后的土地可继续播种。公共农场里的成熟作物由最先收获的玩家获得。
 - 物品数量与成熟时间由服务端校验。背包随 `user_id` 存入数据库；删除用户也会删除其背包。运行时农田仍存于内存，重启服务或重置农田会清除作物，不返还已消耗的种子。
 
+## 统一角色与 API
+
+玩家和 NPC 都是 `users` 中的普通用户：`user_id`、`display_name`、`skin_id`、`active`、`created_at`、`last_seen`。背包统一通过 `user_inventories.user_id` 关联。服务端没有 `kind=npc`、专用 NPC 身份或专用游戏权限；NPC 服务只是操作普通用户的程序客户端。
+
+同一用户在同一房间对应一个角色，角色 `id` 等于 `user_id`；每个 WebSocket 有独立的 `connectionId`。允许多个页面或程序共同连接，最新的动作更新共用位置，关闭其中一个连接不会移除其他连接使用的角色。用户在不同房间的位置独立，背包共享。
+
+皮肤是独立的 `skin_id`，可供任何用户选择。`GET /api/skins` 返回 4 款农夫和 12 款住民皮肤；皮肤目录在 `webui/frontend/src/assets/skins.json`，其中配置素材前缀、文字高度和固定朝向。管理后台可直接更换任何角色的皮肤，在线页面立即同步。十二位住民只在数据库缺少记录时初始化，不覆盖已有名称、皮肤或启用状态。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/me` | 当前用户资料 |
+| `PATCH /api/me` | 修改 `display_name`、`skin_id` |
+| `GET /api/me/inventory` | 当前用户背包 |
+| `POST /api/me/actions?room_id=meadow` | 执行游戏动作 |
+| `GET /api/rooms/meadow` | 房间角色、农田和服务端时间 |
+| `/ws/meadow?user_id=xinghe` | 浏览器与程序共用的实时连接 |
+
+HTTP 请求使用 `X-User-Id: xinghe` 请求头，也兼容 `?user_id=xinghe`。HTTP 和 WebSocket 共用相同动作处理器及校验。动作示例：
+
+```json
+{"type":"move","x":256,"y":192,"facing":"down","moving":true}
+{"type":"plot","x":8,"y":7,"action":"hoe"}
+{"type":"plot","x":8,"y":7,"action":"seed"}
+{"type":"plot","x":8,"y":7,"action":"water"}
+{"type":"plot","x":8,"y":7,"action":"harvest"}
+{"type":"inventory","action":"sort"}
+{"type":"leave"}
+```
+
+HTTP 动作会在房间中保留角色，程序退出时可发送 `leave` 释放；只使用 WebSocket 的角色会在最后一个连接断开时移除。当前仍未实现登录鉴权，用户 ID 和请求头仅选择身份，不能作为凭据；接口与管理后台沿用可信本地访问方式。
+
 ## 数据存储
 
-配置 `POSTGRES_HOST` 时使用 PostgreSQL，并读取 `POSTGRES_PORT`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`。Docker Compose 已配置该方式。
+仅使用 PostgreSQL，必须配置 `POSTGRES_HOST`、`POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`，端口由 `POSTGRES_PORT` 指定，默认 5432。Docker Compose 从根目录 `.env` 传入配置。配置缺失时启动失败，不再回退到 SQLite；原有 SQLite 文件不会被读取或删除。
 
-没有配置 `POSTGRES_HOST` 时使用 SQLite，默认路径为容器内 `/app/data/users.sqlite3`，可通过 `SQLITE_PATH` 覆盖。Compose 将该目录映射到项目根目录的 `data/sqlite`。服务启动时自动创建表。
+启动时自动创建表，并用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 为已有用户添加默认 `skin_id=farmer-0`，保留用户资料、背包和地图。背包修改通过 PostgreSQL 行锁串行化。
 
 用户资料、背包物品和编辑器保存的静态地图持久化于数据库，重启后保留；运行时耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
 
@@ -108,7 +139,7 @@ docker compose build webui
 docker compose -f docker-compose.yml -f docker-compose.dev.yml exec webui python -m unittest discover -s tests -v
 ```
 
-测试使用临时 SQLite 数据库和独立服务，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，以及背包堆叠、播种消耗、成熟收获、容量不足、多页面同步与背包重启持久化，不覆盖真实 PostgreSQL 实例。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
+测试使用真实 PostgreSQL 中独立的随机 schema 和独立服务，结束后只清理这些测试 schema，覆盖 HTTP 管理接口、参数校验、WebSocket 用户身份、在线改名、停用/删除断开连接与页面托管。测试包含地图校验、并发版本冲突、WebSocket 地图同步与重启持久化，以及背包堆叠、播种消耗、成熟收获、容量不足、多页面同步与背包重启持久化，同时覆盖旧表升级、用户与 NPC 共用 API、在线换肤及多连接共用角色。运行全部后端测试：`docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps webui python -m unittest discover -s tests -v`。前端网格坐标回归测试可在 `webui/frontend` 目录运行 `npm test`。
 ## 像素素材
 
 游戏采用原创 32×32 田园像素资源。图鉴：`/art/index.html`；完整素材包：`/art/little-acre-32px.zip`。513 个素材帧，包括 12 位 NPC、地形自动拼接、四配色四方向玩家农夫、作物、物件和 UI 图标。较大的木屋与树木使用 32×32 小块拼装。像素采样工具：`/tools/pixel-grid-tool.html`，支持网格对齐、面积平均与量化主色采样、误差可视化及结果导出。
