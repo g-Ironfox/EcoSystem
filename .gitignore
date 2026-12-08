@@ -23,6 +23,4 @@ venv/
 .DS_Store
 Thumbs.db
 
-archive/
-scripts/
-docs/
+tmp/

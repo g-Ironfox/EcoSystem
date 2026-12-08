@@ -16,7 +16,7 @@ class MapModel(BaseModel):
 class TerrainCell(MapModel):
     x: StrictInt = Field(ge=1, le=70)
     y: StrictInt = Field(ge=1, le=46)
-    type: Literal["path", "water"]
+    type: Literal["path", "water", "soil"]
 
 
 class MapObject(MapModel):

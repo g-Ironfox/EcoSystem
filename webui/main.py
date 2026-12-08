@@ -22,11 +22,23 @@ from psycopg import sql
 from database import db_session, execute
 from positions import PositionWriter
 from map_data import DEFAULT_MAP, MapSave
+from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
 
 LOG = logging.getLogger(__name__)
 
 app = FastAPI(title="Little Acre", version="0.1.0")
+
+
+@app.middleware("http")
+async def prevent_frontend_cache(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if not path.startswith(("/api/", "/ws/")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
 WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
 MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] / 2
 rooms: dict[str, dict[str, Any]] = {}
@@ -246,13 +258,27 @@ async def save_map(body: MapSave) -> dict[str, Any]:
     document = body.map.model_dump()
     now = utc_now()
     with db_session() as connection:
+        row = execute(connection, "SELECT body, revision FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
+        if row["revision"] != body.expectedRevision:
+            raise HTTPException(409, "地图已被其他编辑器更新，请先导出草稿备份，再重新载入最新地图。")
+        changed = changed_terrain(json.loads(row["body"]), document)
+        occupied = sorted({key for room in rooms.values() for key, plot in room["plots"].items()
+                           if key in changed and plot.get("seed")})
+        if occupied:
+            raise HTTPException(409, "这些地块仍有作物，请先收获再修改地形：" + "；".join(occupied[:8]))
         result = execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s AND revision = %s",
                          (json.dumps(document, ensure_ascii=False), now, "main", body.expectedRevision))
         if result.rowcount != 1:
             raise HTTPException(409, "地图已被其他编辑器更新，请先导出草稿备份，再重新载入最新地图。")
     saved = {"map": document, "revision": body.expectedRevision + 1, "updatedAt": now}
+    # Finish all room mutations before the first await so actions cannot use stale tiles.
+    for room in rooms.values():
+        for key in changed:
+            room["plots"].pop(key, None)
     for room_id in tuple(rooms):
         await broadcast(room_id, {"type": "map", **saved})
+        if changed:
+            await broadcast(room_id, public_state(room_id))
     return saved
 
 
@@ -379,6 +405,7 @@ class GameAction(BaseModel):
     facing: str | None = None
     moving: bool = False
     action: str | None = None
+    seed_id: str | None = None
 
 
 def request_user(request: Request) -> dict[str, Any]:
@@ -495,48 +522,18 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
     if WORLD["borderTiles"] <= x < WORLD["width"] - WORLD["borderTiles"] and WORLD["borderTiles"] <= y < WORLD["height"] - WORLD["borderTiles"]:
         key = f"{x},{y}"
         action = message.get("action")
-        plot = dict(room["plots"].get(key, {"x": x, "y": y}))
-        inventory = None
-        feedback = ""
+        if not isinstance(action, str) or action not in ACTIONS:
+            raise HTTPException(400, "Unknown plot action")
+        terrain = terrain_at(load_map()["map"], x, y)
         try:
-            if action == "hoe":
-                if plot.get("seed"):
-                    raise InventoryError("这里已经种下作物，请成熟后用收获工具采收")
-                plot["tilled"] = not plot.get("tilled", False)
-                if not plot["tilled"]:
-                    plot.pop("watered", None)
-                feedback = "开垦了一块土地" if plot["tilled"] else "土地恢复原样"
-            elif action in ("water", "seed", "harvest"):
-                if not plot.get("tilled"):
-                    raise InventoryError("先用锄头开垦土地")
-                if action == "water":
-                    plot["watered"] = True
-                    if plot.get("seed") and not plot.get("maturesAt"):
-                        plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
-                    feedback = "作物喝饱水啦"
-                elif action == "seed":
-                    if plot.get("seed"):
-                        raise InventoryError("这块土地已经播种了")
-                    inventory = user_inventory(player["userId"], "turnip_seed", -1)
-                    plot["seed"] = "turnip"
-                    if plot.get("watered"):
-                        plot["maturesAt"] = int((time.time() + GROWTH_SECONDS) * 1000)
-                    feedback = "播下了 1 颗芜菁种子"
-                else:
-                    if not plot.get("seed"):
-                        raise InventoryError("这里没有可以收获的作物")
-                    if not plot.get("maturesAt"):
-                        raise InventoryError("先给作物浇水，它才能长大")
-                    if time.time() * 1000 < plot["maturesAt"]:
-                        raise InventoryError("作物还没成熟，请稍等片刻")
-                    inventory = user_inventory(player["userId"], "turnip", 1)
-                    for field in ("seed", "watered", "maturesAt"):
-                        plot.pop(field, None)
-                    feedback = "收获了 1 个芜菁，已放入背包"
-            else:
-                raise HTTPException(400, "Unknown plot action")
-        except InventoryError as error:
+            transition = interact(terrain, room["plots"].get(key, {"x": x, "y": y}), action,
+                                  now_ms=int(time.time() * 1000), growth_ms=GROWTH_SECONDS * 1000,
+                                  seed_id=message.get("seed_id", "turnip_seed"))
+            # The plan has no side effects. Failed inventory checks leave the plot untouched.
+            inventory = user_inventory(player["userId"], transition.item, transition.delta) if transition.item else None
+        except (PlotError, InventoryError) as error:
             raise HTTPException(409, str(error)) from error
+        plot, feedback = transition.plot, transition.message
         # Commit the plot before yielding, so another tab cannot harvest twice.
         room["plots"][key] = plot
         await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player["id"], "message": feedback})

@@ -1,12 +1,35 @@
 import seedIcon from './assets/icon-seed.png';
 import turnipIcon from './assets/icon-turnip.png';
+import wheatIcon from './assets/icon-wheat.png';
+import wheatSeedIcon from './assets/icon-wheat-seed.png';
 import woodIcon from './assets/icon-wood.png';
 import stoneIcon from './assets/icon-stone.png';
 
 type Item = { name: string; category: string; description: string };
+type SeedId = 'turnip_seed' | 'wheat_seed';
+
+export class SeedSelection {
+  private current: SeedId = 'turnip_seed';
+  private listeners = new Set<(seedId: SeedId) => void>();
+
+  get selected() { return this.current; }
+
+  select(itemId: string) {
+    if (itemId !== 'turnip_seed' && itemId !== 'wheat_seed') return;
+    this.current = itemId;
+    for (const listener of this.listeners) listener(this.current);
+  }
+
+  subscribe(listener: (seedId: SeedId) => void) {
+    this.listeners.add(listener);
+    listener(this.current);
+    return () => this.listeners.delete(listener);
+  }
+}
+
 type Slot = { itemId: string; quantity: number } | null;
 export type InventoryState = { capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
-const ICONS: Record<string, string> = { turnip_seed: seedIcon, turnip: turnipIcon, wood: woodIcon, stone: stoneIcon };
+const ICONS: Record<string, string> = { turnip_seed: seedIcon, turnip: turnipIcon, wheat_seed: wheatSeedIcon, wheat: wheatIcon, wood: woodIcon, stone: stoneIcon };
 const CATEGORIES: Record<string, string> = { seeds: '种子', crops: '收获', materials: '材料' };
 
 export class InventoryUI {
@@ -17,7 +40,7 @@ export class InventoryUI {
   private grid = document.querySelector<HTMLElement>('#inventory-grid')!;
   private detail = document.querySelector<HTMLElement>('#inventory-detail')!;
 
-  constructor(private sort: () => void, private equipSeeds: () => void, private readOnly = false) {
+  constructor(private sort: () => void, private seedSelection: SeedSelection, private activateSeedTool: () => void, private readOnly = false) {
     document.querySelector('#open-inventory')!.addEventListener('click', () => this.toggle());
     document.querySelector('#close-inventory')!.addEventListener('click', () => this.dialog.close());
     document.querySelector('#sort-inventory')!.addEventListener('click', () => { if (!this.readOnly) this.sort(); });
@@ -65,8 +88,10 @@ export class InventoryUI {
     const used = state.slots.filter(Boolean).length;
     document.querySelector('#inventory-capacity')!.textContent = `${used} / ${state.capacity} 格`;
     document.querySelector('#inventory-status')!.textContent = `已用 ${used} 格 · 空余 ${state.capacity - used} 格 · 每格最多 ${state.stackLimit} 个`;
-    const seeds = state.slots.reduce((total, slot) => total + (slot?.itemId === 'turnip_seed' ? slot.quantity : 0), 0);
-    document.querySelector('#seed-count')!.textContent = `播种 · ${seeds} 个`;
+    const count = document.querySelector<HTMLElement>('#seed-count')!;
+    const selectedSeed = this.seedSelection.selected;
+    const seeds = state.slots.reduce((total, slot) => total + (slot?.itemId === selectedSeed ? slot.quantity : 0), 0);
+    count.textContent = `${state.items[selectedSeed]?.name ?? '种子'} · ${seeds} 个`;
     document.querySelector<HTMLButtonElement>('#sort-inventory')!.toggleAttribute('disabled', this.readOnly);
     const preview = document.querySelector('#inventory-preview')!;
     preview.replaceChildren();
@@ -141,12 +166,18 @@ export class InventoryUI {
     const description = document.createElement('p');
     description.textContent = item.description;
     this.detail.append(this.icon(slot.itemId), name, meta, description);
-    if (slot.itemId === 'turnip_seed' && !this.readOnly) {
+    if (item.category === 'seeds' && !this.readOnly) {
       const equip = document.createElement('button');
       equip.type = 'button';
       equip.className = 'backpack-button';
       equip.textContent = '选择种子去播种';
-      equip.addEventListener('click', () => { this.equipSeeds(); this.dialog.close(); });
+      equip.addEventListener('click', () => {
+        const count = this.state!.slots.reduce((total, entry) => total + (entry?.itemId === slot.itemId ? entry.quantity : 0), 0);
+        this.seedSelection.select(slot.itemId);
+        document.querySelector<HTMLElement>('#seed-count')!.textContent = `${item.name} · ${count} 个`;
+        this.activateSeedTool();
+        this.dialog.close();
+      });
       this.detail.append(equip);
     }
   }

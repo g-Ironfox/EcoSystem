@@ -6,6 +6,10 @@ import ts from 'typescript';
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const motionJs = compile(await readFile(new URL('../src/remote-motion.ts', import.meta.url), 'utf8'));
 const { RemoteMotion } = await import('data:text/javascript;base64,' + Buffer.from(motionJs).toString('base64'));
+const plotRules = await readFile(new URL('../src/assets/plot-rules.json', import.meta.url), 'utf8');
+const plotSource = (await readFile(new URL('../src/plot-model.ts', import.meta.url), 'utf8'))
+  .replace("import rules from './assets/plot-rules.json';", `const rules = ${plotRules};`);
+const plotModel = await import('data:text/javascript;base64,' + Buffer.from(compile(plotSource)).toString('base64'));
 const source = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8');
 const mainJs = compile(source.replace(/^import .*;$/gm, ''));
 
@@ -34,9 +38,9 @@ function client(mode = 'observer') {
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history',
-    mainJs + '\nreturn { FarmScene, send };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
-    {}, location, document, window, Socket, {});
+  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError',
+    mainJs + '\nreturn { FarmScene, send, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
+    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
   scene.player = { x: 256, y: 192, setPosition(x, y) { this.x = x; this.y = y; },
@@ -83,4 +87,18 @@ test('an observation URL fails closed if the server grants a control session', (
   assert.equal(c.socket.readyState, 3);
   assert.equal(c.socket.sent.length, 0);
   assert.equal(c.scene.player.x, 256);
+});
+
+
+test('tool input uses terrain guards before sending and accepts saved soil directly', () => {
+  const c = client('player');
+  c.welcome('player');
+  for (const type of ['path', 'water']) {
+    c.setMap({ terrain: [{ x: 20, y: 20, type }] });
+    c.scene.useTool({ x: 20, y: 20 });
+  }
+  assert.equal(c.socket.sent.length, 0);
+  c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }] });
+  c.scene.useTool({ x: 20, y: 20 });
+  assert.deepEqual(c.socket.sent, [{ type: 'plot', x: 20, y: 20, action: 'hoe' }]);
 });

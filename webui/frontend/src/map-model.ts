@@ -3,7 +3,7 @@ import defaultMap from './assets/default-map.json';
 
 export { catalog };
 export type ObjectKind = keyof typeof catalog;
-export type TerrainKind = 'path' | 'water';
+export type TerrainKind = 'path' | 'water' | 'soil';
 export type MapObject = { id: string; type: ObjectKind; x: number; y: number };
 export type TerrainCell = { x: number; y: number; type: TerrainKind };
 export type MapDocument = {
@@ -32,7 +32,7 @@ export function validateMap(input: unknown): MapDocument {
   for (const cell of m.terrain) {
     if (!cell || typeof cell !== 'object' || Object.keys(cell).some((key) => !['x', 'y', 'type'].includes(key))
       || !Number.isInteger(cell.x) || !Number.isInteger(cell.y) || !insideMap(cell.x, cell.y)
-      || !['path', 'water'].includes(cell.type)) throw new Error('地形坐标、类型有误，或占用了木墙边界');
+      || !['path', 'water', 'soil'].includes(cell.type)) throw new Error('地形坐标、类型有误，或占用了木墙边界');
     const key = `${cell.x},${cell.y}`;
     if (cells.has(key)) throw new Error('地图中有重复的地形坐标');
     cells.add(key);

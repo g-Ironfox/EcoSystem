@@ -7,6 +7,8 @@ GROWTH_SECONDS = 60
 ITEMS = {
     "turnip_seed": {"name": "芜菁种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
     "turnip": {"name": "芜菁", "category": "crops", "description": "刚从田里收获的新鲜芜菁，先好好收进背包。"},
+    "wheat_seed": {"name": "小麦种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
+    "wheat": {"name": "小麦", "category": "crops", "description": "金黄饱满的小麦，可以留作今后的食物材料。"},
     "wood": {"name": "木材", "category": "materials", "description": "结实的木材，留作今后的建造材料。"},
     "stone": {"name": "石头", "category": "materials", "description": "从农场收集的石料，留作今后的建造材料。"},
 }
@@ -19,6 +21,7 @@ class InventoryError(ValueError):
 def starter_slots():
     return [
         {"itemId": "turnip_seed", "quantity": 12},
+        {"itemId": "wheat_seed", "quantity": 6},
         {"itemId": "wood", "quantity": 24},
         {"itemId": "stone", "quantity": 16},
     ] + [None] * (CAPACITY - 3)

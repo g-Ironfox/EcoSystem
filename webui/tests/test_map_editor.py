@@ -149,10 +149,97 @@ class MapIntegrationTests(unittest.TestCase):
         self.assertEqual(self.api()[1], before)
         self.assertEqual(self.api("PUT", "/api/admin/map", {"map": before["map"], "expectedRevision": -1})[0], 422)
 
+    def test_saved_soil_supports_farming_without_hoeing(self):
+        before = self.api()[1]
+        document = copy.deepcopy(before["map"])
+        document["terrain"] = [cell for cell in document["terrain"]
+                               if (cell["x"], cell["y"]) not in ((68, 42), (69, 42))]
+        document["terrain"].extend([
+            {"x": 68, "y": 42, "type": "soil"},
+            {"x": 69, "y": 42, "type": "soil"},
+        ])
+        room = "soil-" + uuid.uuid4().hex[:8]
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=soil-test", proxy=None) as player:
+            player.recv(timeout=3)
+            status, saved = self.save(before, document)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.receive_map(player)["map"], saved["map"])
+            for action, x in (("seed", 68), ("water", 68), ("hoe", 69), ("hoe", 69)):
+                player.send(json.dumps({"type": "plot", "action": action, "x": x, "y": 42}))
+                for _ in range(10):
+                    message = json.loads(player.recv(timeout=3))
+                    if message["type"] == "action_result":
+                        self.fail(message)
+                    if message["type"] == "plot":
+                        break
+                else:
+                    self.fail("Soil action was not broadcast")
+                self.assertTrue(message["plot"]["tilled"])
+                if action == "seed":
+                    self.assertEqual(message["plot"]["seed"], "turnip")
+                if action == "water":
+                    self.assertTrue(message["plot"]["watered"])
+                    self.assertIn("maturesAt", message["plot"])
+        self.assertEqual(self.api()[1], saved)
+
+    def test_terrain_changes_protect_crops_and_clear_empty_runtime_tiles(self):
+        before = self.api()[1]
+        document = copy.deepcopy(before["map"])
+        document["terrain"] = [cell for cell in document["terrain"]
+                               if (cell["x"], cell["y"]) not in ((65, 44), (66, 44))]
+        status, saved = self.save(before, document)
+        self.assertEqual(status, 200)
+        room = "terrain-" + uuid.uuid4().hex[:8]
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=terrain-test", proxy=None) as player:
+            player.recv(timeout=3)
+
+            def action(name, x):
+                player.send(json.dumps({"type": "plot", "action": name, "x": x, "y": 44}))
+                for _ in range(20):
+                    message = json.loads(player.recv(timeout=3))
+                    if message["type"] in ("plot", "action_result"):
+                        return message
+                self.fail("Missing action response")
+
+            self.assertEqual(action("hoe", 65)["type"], "plot")
+            self.assertEqual(action("seed", 65)["type"], "plot")
+            self.assertEqual(action("hoe", 66)["type"], "plot")
+            self.assertEqual(action("water", 66)["type"], "plot")
+            blocked = copy.deepcopy(document)
+            blocked["terrain"].append({"x": 65, "y": 44, "type": "water"})
+            status, error = self.save(saved, blocked)
+            self.assertEqual(status, 409)
+            self.assertIn("65,44", error["detail"])
+            self.assertEqual(self.api()[1], saved)
+            # Changes elsewhere preserve the crop and clear incompatible temporary soil.
+            changed = copy.deepcopy(document)
+            changed["terrain"].append({"x": 66, "y": 44, "type": "path"})
+            status, updated = self.save(saved, changed)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.receive_map(player)["map"], changed)
+            for _ in range(20):
+                event = json.loads(player.recv(timeout=3))
+                if event["type"] == "state":
+                    break
+            else:
+                self.fail("Missing reconciled state")
+            self.assertEqual(event["plots"]["65,44"]["seed"], "turnip")
+            self.assertNotIn("66,44", event["plots"])
+            for name in ("hoe", "seed", "water", "harvest"):
+                rejected = action(name, 66)
+                self.assertEqual(rejected["type"], "action_result")
+                self.assertEqual(rejected["status"], 409)
+            # Leave no seeded tile behind for later map tests.
+            player.send(json.dumps({"type": "reset"}))
+            for _ in range(20):
+                if json.loads(player.recv(timeout=3))["type"] == "state":
+                    break
+
     def test_saved_map_survives_backend_restart(self):
         before = self.api()[1]
         document = copy.deepcopy(before["map"])
         document["name"] = "重启后保留的农场"
+        document["terrain"] = [{"x": 60, "y": 40, "type": "soil"}]
         document["objects"].append({"id": "persistent-test", "type": "tree-apple", "x": 60.5, "y": 40.5})
         status, saved = self.save(before, document)
         self.assertEqual(status, 200)

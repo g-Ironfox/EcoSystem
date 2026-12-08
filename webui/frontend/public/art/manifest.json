@@ -4,7 +4,7 @@
     32,
     48
   ],
-  "count": 449,
+  "count": 454,
   "frames": [
     "grass-0",
     "grass-1",
@@ -127,6 +127,11 @@
     "crop-0",
     "crop-1",
     "crop-2",
+    "wheat-crop-0",
+    "wheat-crop-1",
+    "wheat-crop-2",
+    "icon-wheat",
+    "icon-wheat-seed",
     "farmer-0-down-0",
     "farmer-0-down-1",
     "farmer-0-down-2",
@@ -938,6 +943,26 @@
       32
     ],
     "crop-2": [
+      32,
+      32
+    ],
+    "wheat-crop-0": [
+      32,
+      32
+    ],
+    "wheat-crop-1": [
+      32,
+      32
+    ],
+    "wheat-crop-2": [
+      32,
+      32
+    ],
+    "icon-wheat": [
+      32,
+      32
+    ],
+    "icon-wheat-seed": [
       32,
       32
     ],

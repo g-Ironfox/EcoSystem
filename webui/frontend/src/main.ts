@@ -5,13 +5,15 @@ import farmAtlasDataUrl from './assets/farm-atlas.json?url';
 import { MapRenderer } from './map-renderer';
 import { DEFAULT_MAP, type MapDocument } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
-import { InventoryUI } from './inventory';
+import { InventoryUI, SeedSelection } from './inventory';
+import turnipSeedIcon from './assets/icon-seed.png';
+import wheatSeedIcon from './assets/icon-wheat-seed.png';
 import skins from './assets/skins.json';
 import { RemoteMotion } from './remote-motion';
+import { interactionError, mapWithPlots, plotAt, plotState, type Plot, type PlotAction } from './plot-model';
 
-type Tool = 'hoe' | 'water' | 'seed' | 'harvest';
+type Tool = PlotAction;
 type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean };
-type Plot = { x: number; y: number; tilled?: boolean; watered?: boolean; seed?: string; maturesAt?: number };
 
 const TILE = 32;
 const COLS = 72;
@@ -30,6 +32,8 @@ function skinFrame(id: string, facing = 'down', frame = 0) {
 const players = new Map<string, PlayerData>();
 const plots = new Map<string, Plot>();
 let activeTool: Tool = 'hoe';
+const seedSelection = new SeedSelection();
+const seedIcons = { turnip_seed: turnipSeedIcon, wheat_seed: wheatSeedIcon };
 let socket: WebSocket | undefined;
 let playerId = '';
 let connectionId = '';
@@ -45,12 +49,22 @@ let sceneRef: FarmScene | undefined;
 let currentMap: MapDocument = DEFAULT_MAP;
 let toastTimer = 0;
 let serverOffset = 0;
+function syncSelectedSeed(seedId: 'turnip_seed' | 'wheat_seed') {
+  const tool = document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]');
+  if (!tool) return;
+  tool.querySelector('strong')!.textContent = seedId === 'wheat_seed' ? '小麦种子' : '芜菁种子';
+  tool.querySelector<HTMLImageElement>('.tool-icon img')!.src = seedIcons[seedId];
+  tool.dataset.seedId = seedId;
+}
+seedSelection.subscribe(syncSelectedSeed);
+
 const inventoryUI = new InventoryUI(
   () => {
     if (observerMode) return;
     if (socket?.readyState === WebSocket.OPEN) send({ type: 'inventory', action: 'sort' });
     else notify('连接农场后才能整理背包');
   },
+  seedSelection,
   () => { if (!observerMode) document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]')?.click(); },
   observerMode,
 );
@@ -165,11 +179,7 @@ function connect() {
       const plot = data.plot as Plot;
       if (data.actorId === playerId && data.message) notify(data.message);
       plots.set(`${plot.x},${plot.y}`, plot);
-      sceneRef?.drawPlot(plot);
-      for (const [dx, dy] of [[-1,0],[1,0],[0,-1],[0,1]]) {
-        const neighbor = plots.get(`${plot.x + dx},${plot.y + dy}`);
-        if (neighbor) sceneRef?.drawPlot(neighbor);
-      }
+      sceneRef?.setMap(currentMap);
     }
   });
   socket.addEventListener('close', (event) => {
@@ -270,7 +280,8 @@ class FarmScene extends Phaser.Scene {
   }
 
   setMap(map: MapDocument) {
-    this.mapRenderer?.sync(map);
+    this.mapRenderer?.sync(mapWithPlots(map, plots));
+    for (const plot of plots.values()) this.drawPlot(plot);
     document.querySelector('.panel-heading h1')!.textContent = map.name;
   }
 
@@ -314,31 +325,33 @@ class FarmScene extends Phaser.Scene {
       notify('木墙边界不能开垦，请在墙内耕种');
       return;
     }
-    const plot = plots.get(`${tile.x},${tile.y}`);
-    if (activeTool === 'hoe' || plot?.tilled) {
-      send({ type: 'plot', x: tile.x, y: tile.y, action: activeTool });
-    } else {
-      notify('先用锄头开垦土地');
-    }
+    const error = interactionError(currentMap, plots, tile.x, tile.y, activeTool, Date.now() + serverOffset);
+    if (error) { notify(error); return; }
+    send({ type: 'plot', x: tile.x, y: tile.y, action: activeTool,
+      ...(activeTool === 'seed' ? { seed_id: seedSelection.selected } : {}) });
   }
 
   drawPlot(plot: Plot) {
     const key = plot.x + ',' + plot.y;
     this.children.getByName('plot-' + key)?.destroy();
-    if (!plot.tilled) return;
+    plot = plotAt(currentMap, plots, plot.x, plot.y);
+    if (!plot.tilled || (!plot.watered && !plot.seed)) return;
     const tile = this.add.container(plot.x * TILE, plot.y * TILE).setDepth(-1).setName('plot-' + key);
-    const adjacent = (x: number, y: number) => plots.get(x + ',' + y)?.tilled ?? false;
+    const adjacent = (x: number, y: number) => plotAt(currentMap, plots, x, y).tilled ?? false;
     const mask = Number(adjacent(plot.x, plot.y - 1)) + Number(adjacent(plot.x + 1, plot.y)) * 2
       + Number(adjacent(plot.x, plot.y + 1)) * 4 + Number(adjacent(plot.x - 1, plot.y)) * 8;
     tile.add(this.add.image(0, 0, 'farm', (plot.watered ? 'wet-' : 'soil-') + mask).setOrigin(0));
     if (plot.seed) {
-      const mature = plot.maturesAt !== undefined && Date.now() + serverOffset >= plot.maturesAt;
-      tile.add(this.add.image(0, 0, 'farm', mature ? 'crop-2' : plot.watered ? 'crop-1' : 'crop-0').setOrigin(0));
+      const mature = plotState(currentMap, plots, plot.x, plot.y, Date.now() + serverOffset) === 'mature';
+      tile.add(this.add.image(0, 0, 'farm', plot.seed === 'wheat'
+        ? (mature ? 'wheat-crop-2' : plot.watered ? 'wheat-crop-1' : 'wheat-crop-0')
+        : (mature ? 'crop-2' : plot.watered ? 'crop-1' : 'crop-0')).setOrigin(0));
     }
   }
 
   syncScene(redrawPlots = true) {
     if (redrawPlots) {
+      this.mapRenderer.sync(mapWithPlots(currentMap, plots));
       for (const child of this.children.getChildren().slice()) if (child.name.startsWith('plot-')) child.destroy();
       for (const plot of plots.values()) this.drawPlot(plot);
     }

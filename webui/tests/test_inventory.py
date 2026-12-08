@@ -114,7 +114,7 @@ class InventoryIntegrationTests(unittest.TestCase):
                 return event
         self.fail(f"Missing {kind} event")
 
-    def action(self, ws, action, x=8, y=7, expected="plot"):
+    def action(self, ws, action, x=68, y=44, expected="plot"):
         ws.send(json.dumps({"type": "plot", "action": action, "x": x, "y": y}))
         return self.receive(ws, expected)
 

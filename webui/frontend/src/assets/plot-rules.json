@@ -1,0 +1,97 @@
+{
+  "terrain": {
+    "grass": {
+      "name": "草地",
+      "cultivable": true,
+      "permanentSoil": false
+    },
+    "path": {
+      "name": "小路",
+      "cultivable": false,
+      "permanentSoil": false,
+      "error": "小路不能耕种，请选择草地或耕地"
+    },
+    "water": {
+      "name": "水域",
+      "cultivable": false,
+      "permanentSoil": false,
+      "error": "水域不能耕种，请选择草地或耕地"
+    },
+    "soil": {
+      "name": "耕地",
+      "cultivable": true,
+      "permanentSoil": true
+    }
+  },
+  "states": {
+    "untilled": {
+      "hoe": {
+        "next": "empty",
+        "message": "开垦了一块土地"
+      },
+      "water": {
+        "error": "先用锄头开垦土地"
+      },
+      "seed": {
+        "error": "先用锄头开垦土地"
+      },
+      "harvest": {
+        "error": "先用锄头开垦土地"
+      }
+    },
+    "empty": {
+      "hoe": {
+        "next": "untilled",
+        "message": "土地恢复原样"
+      },
+      "water": {
+        "next": "empty",
+        "message": "作物喝饱水啦"
+      },
+      "seed": {
+        "next": "planted",
+        "message": "播下了 1 颗芜菁种子",
+        "item": "turnip_seed",
+        "delta": -1
+      },
+      "harvest": {
+        "error": "这里没有可以收获的作物"
+      }
+    },
+    "planted": {
+      "hoe": {
+        "error": "这里已经种下作物，请成熟后用收获工具采收"
+      },
+      "water": {
+        "next": "planted",
+        "message": "作物喝饱水啦"
+      },
+      "seed": {
+        "error": "这块土地已经播种了"
+      },
+      "harvest": {
+        "error": "作物还没成熟，请稍等片刻",
+        "unwateredError": "先给作物浇水，它才能长大"
+      }
+    },
+    "mature": {
+      "hoe": {
+        "error": "这里已经种下作物，请成熟后用收获工具采收"
+      },
+      "water": {
+        "next": "mature",
+        "message": "作物喝饱水啦"
+      },
+      "seed": {
+        "error": "这块土地已经播种了"
+      },
+      "harvest": {
+        "next": "empty",
+        "message": "收获了 1 个芜菁，已放入背包",
+        "item": "turnip",
+        "delta": 1
+      }
+    }
+  },
+  "permanentSoilMessage": "这里已经是耕地，可以直接播种或浇水"
+}

@@ -351,6 +351,54 @@ for stage in range(3):
             poly(d,points,col);line(d,vein,'#b3cd80')
     save(f'crop-{stage}',im)
 
+
+# Golden wheat has three distinct silhouettes and a matching inventory icon.
+for stage in range(3):
+    im,d=canvas(); blob(d,(8,27,24,30),(53,65,42,54))
+    if stage == 0:
+        for x in (13,18):
+            line(d,[(x,28),(x-1,23)],'#718e45',2)
+        poly(d,[(12,25),(8,22),(9,19),(13,22)],'#8eaa50')
+        poly(d,[(18,26),(21,22),(24,23),(20,27)],'#a0b85a')
+    elif stage == 1:
+        for x,h in ((9,15),(14,19),(19,22),(24,16)):
+            line(d,[(x,28),(x,28-h)],'#728944',2)
+            poly(d,[(x,24),(x-5,20),(x-4,18),(x,21)],'#91a84d')
+            poly(d,[(x,21),(x+4,17),(x+5,18),(x,24)],'#b1bb5a')
+    else:
+        for x,h in ((8,14),(13,19),(19,22),(24,16)):
+            line(d,[(x,29),(x,29-h)],'#7a8b42',2)
+            for offset in range(4):
+                yy=29-h+offset*2
+                if yy < 27:
+                    poly(d,[(x,yy),(x-3,yy-2),(x-2,yy),(x,yy+1)],'#e2bd55')
+                    poly(d,[(x,yy+1),(x+3,yy-1),(x+3,yy+1),(x,yy+2)],'#f0d276')
+            line(d,[(x,29-h),(x,29-h-3)],'#d4aa45')
+    save(f'wheat-crop-{stage}',im)
+# Readable inventory icon: three golden seed heads with separate awns.
+icon,d=canvas()
+for x,top in ((9,9),(16,5),(23,10)):
+    line(d,[(x,28),(x,top+5)],'#657d3e',2)
+    for row in range(4):
+        y=top+row*3
+        blob(d,(x-3,y,x,y+3),'#e0b34c')
+        blob(d,(x,y+1,x+3,y+4),'#f1d276')
+        line(d,[(x-2,y+1),(x-5,y-2)],'#d4a341')
+        line(d,[(x+2,y+2),(x+5,y-1)],'#d4a341')
+    line(d,[(x,top+3),(x,top-1)],'#d4a341')
+line(d,[(9,28),(16,28),(23,28)],'#7a8b42',2)
+save('icon-wheat',icon)
+# Seed icon uses individual golden kernels so it cannot be confused with turnip foliage.
+seed_icon,d=canvas()
+for x,y in ((10,12),(17,9),(23,14),(13,20),(21,23)):
+    poly(d,[(x,y-3),(x+3,y-1),(x+2,y+3),(x-1,y+2)],'#e5bd58')
+    line(d,[(x,y-1),(x+1,y+2)],'#fff0a0')
+    line(d,[(x-2,y+3),(x+2,y-3)],'#9b8346')
+blob(d,(6,26,26,29),'#896e43')
+line(d,[(9,26),(22,26)],'#d4b675')
+save('icon-wheat-seed',seed_icon)
+
+
 # Four palette variants, four directions, four frames; every frame exactly 32x32.
 coats=[('#668f98','#456d79','#a8c5b4'),('#bd7863','#925b50','#edb98b'),('#aa985a','#7b7648','#dbca8a'),('#91869c','#6e637f','#c2afbd')]
 for ci,(coat,shade,light) in enumerate(coats):

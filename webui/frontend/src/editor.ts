@@ -4,7 +4,7 @@ import atlasUrl from './assets/farm-atlas.png';
 import atlasDataUrl from './assets/farm-atlas.json?url';
 import woodWallUrl from './assets/wood-wall.png';
 import assemblies from './assets/assemblies.json';
-import { catalog, DEFAULT_MAP, cloneMap, insideMap, readMap, validateMap, type MapDocument, type MapObject, type MapResponse, type ObjectKind } from './map-model';
+import { catalog, DEFAULT_MAP, cloneMap, insideMap, readMap, validateMap, type MapDocument, type MapObject, type MapResponse, type ObjectKind, type TerrainKind } from './map-model';
 import { MapRenderer, objectBounds } from './map-renderer';
 import { objectAtGrid, objectGridPosition, objectGeometry, clampGridPosition, gridPositionFits } from './object-grid';
 
@@ -18,7 +18,7 @@ let savedSnapshot = '';
 let loaded = false;
 let saving = false;
 let mode: Mode = 'terrain';
-let terrain: 'grass' | 'path' | 'water' = 'grass';
+let terrain: 'grass' | TerrainKind = 'grass';
 let objectKind: ObjectKind = 'tree-oak';
 let brushSize = 1;
 let selectedId: string | null = null;
@@ -108,7 +108,7 @@ function setMode(next: Mode) {
   document.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => button.classList.toggle('active', button.dataset.mode === next));
   document.querySelectorAll<HTMLButtonElement>('[data-terrain]').forEach((button) => button.classList.toggle('active', next === 'terrain' && button.dataset.terrain === terrain));
   document.querySelectorAll<HTMLButtonElement>('[data-object]').forEach((button) => button.classList.toggle('active', next === 'object' && button.dataset.object === objectKind));
-  $('current-tool').textContent = next === 'terrain' ? `${({ grass: '草地', path: '小路', water: '水域' })[terrain]}画笔 · 拖动绘制`
+  $('current-tool').textContent = next === 'terrain' ? `${({ grass: '草地', path: '小路', water: '水域', soil: '耕地' })[terrain]}画笔 · 拖动绘制`
     : next === 'object' ? `${catalog[objectKind].name} · 点击放置`
     : next === 'select' ? '选择物件 · 拖动移动位置' : next === 'erase' ? '橡皮 · 擦除地形和物件' : '平移 · 拖动画布';
   scene?.refreshCursor();
@@ -494,7 +494,7 @@ class EditorScene extends Phaser.Scene {
     const canvas = $<HTMLCanvasElement>('mini-map'); const ctx = canvas.getContext('2d')!;
     const scale = canvas.width / (map.width * TILE);
     ctx.fillStyle = '#99b57d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (const cell of map.terrain) { ctx.fillStyle = cell.type === 'water' ? '#75aeb2' : '#e2c794'; ctx.fillRect(cell.x * TILE * scale, cell.y * TILE * scale, TILE * scale, TILE * scale); }
+    for (const cell of map.terrain) { ctx.fillStyle = ({ water: '#75aeb2', path: '#e2c794', soil: '#ae8052' })[cell.type]; ctx.fillRect(cell.x * TILE * scale, cell.y * TILE * scale, TILE * scale, TILE * scale); }
     for (const obj of map.objects) {
       ctx.fillStyle = obj.type === 'cottage' ? '#af7051' : obj.type.startsWith('tree') ? '#57794a' : '#85925e';
       ctx.fillRect(obj.x * TILE * scale - 2, obj.y * TILE * scale - 2, obj.type === 'cottage' ? 9 : 4, 4);
