@@ -11,6 +11,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-COPY --from=frontend /frontend/dist ./frontend/dist
+# Keep built assets outside /app, which is bind-mounted during development.
+ENV FRONTEND_DIST=/opt/little-acre/frontend-dist
+COPY --from=frontend /frontend/dist /opt/little-acre/frontend-dist
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

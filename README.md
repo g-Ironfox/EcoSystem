@@ -31,7 +31,7 @@ docker compose ps
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-只有需要前端热更新时，才运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile frontend-dev up -d game-client`，开启可选的 Vite 开发服务（`http://localhost:5173/`）。Vite 使用轮询监听 Windows Docker 挂载下的源码变化。停止该服务可运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml stop game-client`。前端源码修改后需重新构建前端，后端 `8077` 才会提供更新后的页面。使用完成后运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml down`。
+只有需要前端热更新时，才运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile frontend-dev up -d game-client`，开启可选的 Vite 开发服务（`http://localhost:5173/`）。Vite 使用轮询监听 Windows Docker 挂载下的源码变化。停止该服务可运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml stop game-client`。前端源码修改后，运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build webui` 重建并更新后端容器，`8077` 就会提供更新后的页面。镜像内的前端产物位于 `/opt/little-acre/frontend-dist`，不受源码挂载或宿主机旧 `dist` 影响。使用完成后运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml down`。
 
 ## 项目目录
 
@@ -123,7 +123,7 @@ HTTP 动作会在房间中保留角色，程序退出时可发送 `leave` 释放
 
 启动时自动创建表，并用 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 为已有用户添加默认 `skin_id=farmer-0`，保留用户资料、背包和地图。背包修改通过 PostgreSQL 行锁串行化。
 
-用户资料、背包物品和编辑器保存的静态地图持久化于数据库，重启后保留；运行时耕地与玩家位置仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
+用户资料、背包物品和编辑器保存的静态地图持久化于数据库，重启后保留；角色位置按房间持久化到 PostgreSQL，移动时在后台每秒批量保存，离开和断线时立即尝试保存；保存失败会保留快照等待后台重试，不影响连接撤销与角色清理。运行时耕地仍保存在单进程内存，重启后重置。多进程部署前还需要共享房间状态与消息同步。
 
 ## 构建与检查
 

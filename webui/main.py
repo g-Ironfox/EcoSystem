@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -23,6 +24,8 @@ from positions import PositionWriter
 from map_data import DEFAULT_MAP, MapSave
 from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
 
+LOG = logging.getLogger(__name__)
+
 app = FastAPI(title="Little Acre", version="0.1.0")
 WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
 MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] / 2
@@ -31,7 +34,7 @@ POSITION_SAVE_INTERVAL = 1.0
 position_writer = PositionWriter()
 position_task: asyncio.Task | None = None
 webui_dir = Path(__file__).parent
-frontend_dist = webui_dir / "frontend" / "dist"
+frontend_dist = Path(os.environ.get("FRONTEND_DIST", webui_dir / "frontend" / "dist")).resolve()
 SKINS = json.loads((webui_dir / "frontend/src/assets/skins.json").read_text(encoding="utf-8"))
 RESIDENTS = json.loads((webui_dir / "residents.json").read_text(encoding="utf-8"))
 USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -176,22 +179,32 @@ async def broadcast(room_id: str, message: dict[str, Any]) -> None:
 
 
 async def disconnect_user(user_id: str, reason: str) -> None:
+    removed_sockets = set()
+    changed_rooms = []
+    # Revoke every connection before yielding; persistence must not delay revocation.
     for room_id, room in tuple(rooms.items()):
         room["api_players"].discard(user_id)
         removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
-        player = room["players"].get(user_id)
-        if player is not None and reason != "User deleted":
-            await save_position(room_id, player)
-        changed = room["players"].pop(user_id, None) is not None
-        for active_socket in tuple(removed):
-            room["sockets"].discard(active_socket)
-            try:
-                await active_socket.send_json({"type": "error", "message": reason})
-                await active_socket.close(code=1008, reason=reason)
-            except (RuntimeError, WebSocketDisconnect, OSError):
-                pass
-        if changed:
-            await broadcast(room_id, public_state(room_id))
+        removed_sockets.update(removed)
+        room["sockets"].difference_update(removed)
+        player = room["players"].pop(user_id, None)
+        if player is not None:
+            if reason != "User deleted":
+                position_writer.queue(room_id, player)
+            changed_rooms.append(room_id)
+    for active_socket in removed_sockets:
+        try:
+            await active_socket.send_json({"type": "error", "message": reason})
+        except (RuntimeError, WebSocketDisconnect, OSError):
+            pass
+        try:
+            await active_socket.close(code=1008, reason=reason)
+        except (RuntimeError, WebSocketDisconnect, OSError):
+            pass
+    for room_id in changed_rooms:
+        await broadcast(room_id, public_state(room_id))
+    if reason != "User deleted":
+        await flush_positions()
 
 
 @app.get("/api/health")
@@ -410,9 +423,17 @@ def stored_position(room_id: str, user_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+async def flush_positions() -> None:
+    try:
+        await position_writer.flush()
+    except Exception:
+        # PositionWriter retains failed snapshots for its periodic retry.
+        LOG.exception("Final position save failed; queued for background retry")
+
+
 async def save_position(room_id: str, player: dict[str, Any]) -> None:
     position_writer.queue(room_id, player)
-    await position_writer.flush()
+    await flush_positions()
 
 
 def make_room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
