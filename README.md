@@ -25,13 +25,13 @@ docker compose ps
 
 游戏地址为 `http://localhost:8077/`，后台为 `http://localhost:8077/admin.html`。可在 `.env` 中设置 `WEBUI_PORT` 修改宿主机端口。查看日志：`docker compose logs -f webui`；停止服务：`docker compose down`。`docker compose down -v` 会删除 Compose 管理的数据卷；数据库当前使用目录绑定挂载，删除数据前请自行备份并确认目标。
 
-本地容器开发模式会挂载源码、启用后端热重载，并通过 Vite 提供前端：
+本地容器开发模式会挂载源码并启用后端热重载，默认仍通过 `http://localhost:8077/` 使用后端提供的已构建前端：
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-开发游戏地址为 `http://localhost:5173/`，后台为 `http://localhost:5173/admin.html`。使用完成后运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml down`。
+只有需要前端热更新时，才运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile frontend-dev up -d game-client`，开启可选的 Vite 开发服务（`http://localhost:5173/`）。Vite 使用轮询监听 Windows Docker 挂载下的源码变化。停止该服务可运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml stop game-client`。前端源码修改后需重新构建前端，后端 `8077` 才会提供更新后的页面。使用完成后运行 `docker compose -f docker-compose.yml -f docker-compose.dev.yml down`。
 
 ## 项目目录
 
@@ -90,7 +90,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 玩家和 NPC 都是 `users` 中的普通用户：`user_id`、`display_name`、`skin_id`、`active`、`created_at`、`last_seen`。背包统一通过 `user_inventories.user_id` 关联。服务端没有 `kind=npc`、专用 NPC 身份或专用游戏权限；NPC 服务只是操作普通用户的程序客户端。
 
-同一用户在同一房间对应一个角色，角色 `id` 等于 `user_id`；同一角色同时只允许一条 WebSocket 连接，重复连接会收到 `User already connected` 错误并以关闭码 `1008` 拒绝。原连接断开后即可重新连接。用户在不同房间的位置独立，背包共享。
+同一用户在同一房间对应一个角色，角色 `id` 等于 `user_id`；同一角色同时只允许一条控制 WebSocket 连接，重复连接会收到 `User already connected` 错误并以关闭码 `1008` 拒绝。页面顶部的“观察模式”链接可打开任意数量的只读连接，查看农场动态及该用户背包；观察/控制身份在 WebSocket 握手时绑定到连接；服务端动作入口会拒绝观察连接的所有修改操作（返回 `action_result`，`status: 403`），消息不能改变连接身份，也不占用控制连接名额。观察者会聚焦目标角色的当前位置；角色离线时使用数据库中该角色在当前房间的最后位置。原控制连接断开后即可重新连接。用户在不同房间的位置独立，背包共享。位置变更每秒合并后在后台批量写入 PostgreSQL，离开、断线及正常停服时保存最后坐标；移动广播不等待数据库，远端角色和观察视角使用短缓冲插值。
 
 皮肤是独立的 `skin_id`，可供任何用户选择。`GET /api/skins` 返回 4 款农夫和 12 款住民皮肤；皮肤目录在 `webui/frontend/src/assets/skins.json`，其中配置素材前缀、文字高度和固定朝向。管理后台可直接更换任何角色的皮肤，在线页面立即同步。十二位住民只在数据库缺少记录时初始化，不覆盖已有名称、皮肤或启用状态。
 

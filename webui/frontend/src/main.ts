@@ -7,6 +7,7 @@ import { DEFAULT_MAP, type MapDocument } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
 import { InventoryUI } from './inventory';
 import skins from './assets/skins.json';
+import { RemoteMotion } from './remote-motion';
 
 type Tool = 'hoe' | 'water' | 'seed' | 'harvest';
 type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean };
@@ -34,6 +35,10 @@ let playerId = '';
 let connectionId = '';
 let welcomePlayer: PlayerData | undefined;
 let userId = new URLSearchParams(location.search).get('user_id')?.trim() ?? '';
+const requestedObserverMode = new URLSearchParams(location.search).get('mode') === 'observer';
+let observerMode = requestedObserverMode;
+let sessionReady = false;
+document.body.classList.toggle('observer-mode', observerMode);
 let reconnectAllowed = true;
 let userName = '你';
 let sceneRef: FarmScene | undefined;
@@ -42,10 +47,12 @@ let toastTimer = 0;
 let serverOffset = 0;
 const inventoryUI = new InventoryUI(
   () => {
+    if (observerMode) return;
     if (socket?.readyState === WebSocket.OPEN) send({ type: 'inventory', action: 'sort' });
     else notify('连接农场后才能整理背包');
   },
-  () => document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]')?.click(),
+  () => { if (!observerMode) document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]')?.click(); },
+  observerMode,
 );
 
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
@@ -59,8 +66,12 @@ function notify(text: string) {
   toastTimer = window.setTimeout(() => toast.classList.remove('visible'), 1800);
 }
 
+function canControl() {
+  return sessionReady && !observerMode && reconnectAllowed && socket?.readyState === WebSocket.OPEN;
+}
+
 function send(data: object) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+  if (canControl()) socket!.send(JSON.stringify(data));
 }
 
 function connect() {
@@ -77,8 +88,12 @@ function connect() {
     reconnectAllowed = false;
     return;
   }
+  sessionReady = false;
+  updateModeToggle();
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?user_id=${encodeURIComponent(userId)}`);
+  const params = new URLSearchParams({ user_id: userId });
+  if (requestedObserverMode) params.set('mode', 'observer');
+  socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?${params}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
     if (data.inventory) inventoryUI.update(data.inventory);
@@ -100,20 +115,39 @@ function connect() {
       if (data.map) { currentMap = data.map; sceneRef?.setMap(currentMap); }
     }
     if (data.type === 'welcome') {
+      // Fail closed if an old server accepts an observation URL as a control connection.
+      if (requestedObserverMode && data.mode !== 'observer') {
+        reconnectAllowed = false;
+        connectionLabel.textContent = '服务端未确认观察模式，请刷新后重试';
+        socket?.close();
+        return;
+      }
+      observerMode = data.mode === 'observer';
+      sessionReady = true;
+      document.body.classList.toggle('observer-mode', observerMode);
+      inventoryUI.setReadOnly(observerMode);
+      updateModeToggle();
       playerId = data.playerId;
       connectionId = data.connectionId;
-      welcomePlayer = data.player;
-      sceneRef?.syncLocalPosition(data.player);
+      welcomePlayer = data.player ?? undefined;
+      if (welcomePlayer) sceneRef?.syncLocalPosition(welcomePlayer, true);
       userName = data.displayName;
-      connectionLabel.textContent = `${userName} · 已连接`;
+      connectionLabel.textContent = observerMode ? `${userName} · 观察中` : `${userName} · 已连接`;
       connectionLabel.title = `用户 ID：${userId}`;
       document.querySelector('.connection')?.classList.add('online');
-      document.querySelector<HTMLAnchorElement>('.brand')!.href = `/?user_id=${encodeURIComponent(userId)}`;
+      const home = new URL('/', location.href);
+      home.searchParams.set('user_id', userId);
+      if (observerMode) home.searchParams.set('mode', 'observer');
+      document.querySelector<HTMLAnchorElement>('.brand')!.href = home.pathname + home.search;
     }
     if (data.type === 'state') {
       serverOffset = data.serverTime - Date.now();
       players.clear();
       Object.entries(data.players as Record<string, PlayerData>).forEach(([id, player]) => players.set(id, player));
+      if (observerMode && welcomePlayer) {
+        welcomePlayer = players.get(playerId) ?? { ...welcomePlayer, moving: false };
+        sceneRef?.syncLocalPosition(welcomePlayer);
+      }
       plots.clear();
       Object.values(data.plots as Record<string, Plot>).forEach((plot) => plots.set(`${plot.x},${plot.y}`, plot));
       updatePlayers();
@@ -121,7 +155,10 @@ function connect() {
     }
     if (data.type === 'player') {
       players.set(data.player.id, data.player);
-      if (data.player.id === playerId && data.sourceConnectionId !== connectionId) sceneRef?.syncLocalPosition(data.player);
+      if (data.player.id === playerId) {
+        welcomePlayer = data.player;
+        if (observerMode || data.sourceConnectionId !== connectionId) sceneRef?.syncLocalPosition(data.player);
+      }
       sceneRef?.syncScene(false);
     }
     if (data.type === 'plot') {
@@ -136,6 +173,7 @@ function connect() {
     }
   });
   socket.addEventListener('close', (event) => {
+    sessionReady = false;
     document.querySelector('.connection')?.classList.remove('online');
     if (event.code === 1008) reconnectAllowed = false;
     if (!reconnectAllowed) return;
@@ -153,6 +191,8 @@ class FarmScene extends Phaser.Scene {
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private actors = new Map<string, Phaser.GameObjects.Container>();
+  private remoteMotions = new Map<string, RemoteMotion>();
+  private observedMotion = new RemoteMotion();
   private player!: Phaser.GameObjects.Container;
   private playerBody!: Phaser.GameObjects.Image;
   private highlight!: Phaser.GameObjects.Rectangle;
@@ -179,11 +219,13 @@ class FarmScene extends Phaser.Scene {
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.removeCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.input.keyboard!.on('keydown-SPACE', (event: KeyboardEvent) => {
+      if (observerMode) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.tool')) return;
       if (!inventoryUI.isOpen) { event.preventDefault(); this.useTool(); }
     });
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (observerMode) return;
       const tile = this.tileAt(pointer.worldX, pointer.worldY);
       this.faceTile(tile.x, tile.y);
       this.useTool(tile);
@@ -192,7 +234,8 @@ class FarmScene extends Phaser.Scene {
       .setStrokeStyle(2, 0xfff1a3, 0.95).setDepth(7);
     this.player = this.makeActor('you', 8 * TILE, 6 * TILE, 'farmer-0', true);
     this.playerBody = this.player.getByName('body') as Phaser.GameObjects.Image;
-    if (welcomePlayer) this.syncLocalPosition(welcomePlayer);
+    if (welcomePlayer) this.syncLocalPosition(welcomePlayer, true);
+    this.highlight.setVisible(!observerMode);
     this.cameras.main.setBounds(-6 * TILE, -6 * TILE, (COLS + 12) * TILE, (ROWS + 12) * TILE);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.fitCamera();
@@ -203,8 +246,12 @@ class FarmScene extends Phaser.Scene {
     } });
   }
 
-  syncLocalPosition(data: PlayerData) {
+  syncLocalPosition(data: PlayerData, immediate = false) {
     if (!this.player) return;
+    if (observerMode) {
+      this.observedMotion.push(data, performance.now(), immediate);
+      if (!immediate) return;
+    }
     this.player.setPosition(data.x, data.y);
     this.facing = data.facing ?? 'down';
     this.externallyMoving = Boolean(data.moving);
@@ -259,7 +306,7 @@ class FarmScene extends Phaser.Scene {
   }
 
   private useTool(target = this.targetTile()) {
-    if (inventoryUI.isOpen) return;
+    if (observerMode || inventoryUI.isOpen) return;
     if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
     const tile = target;
     if (tile.x < BORDER_TILES || tile.x >= COLS - BORDER_TILES
@@ -300,8 +347,8 @@ class FarmScene extends Phaser.Scene {
         userName = data.name;
         this.player.setData('skinId', data.skinId);
         (this.player.getByName('label') as Phaser.GameObjects.Text).setY(skinFor(data.skinId).labelOffsetY);
-        (this.player.getByName('label') as Phaser.GameObjects.Text).setText(`${userName}（你）`);
-        connectionLabel.textContent = `${userName} · 已连接`;
+        (this.player.getByName('label') as Phaser.GameObjects.Text).setText(`${userName}（${observerMode ? '观察中' : '你'}）`);
+        connectionLabel.textContent = `${userName} · ${observerMode ? '观察中' : '已连接'}`;
         continue;
       }
       let actor = this.actors.get(id);
@@ -311,23 +358,30 @@ class FarmScene extends Phaser.Scene {
       }
       actor.setData('skinId', data.skinId);
       (actor.getByName('label') as Phaser.GameObjects.Text).setText(data.name).setY(skinFor(data.skinId).labelOffsetY);
-      if (actor.getData('targetX') !== data.x || actor.getData('targetY') !== data.y) {
-        actor.setData({ targetX: data.x, targetY: data.y });
-        this.tweens.killTweensOf(actor);
-        this.tweens.add({ targets: actor, x: data.x, y: data.y, duration: 100, ease: 'Linear' });
-      }
+      let motion = this.remoteMotions.get(id);
+      if (!motion) { motion = new RemoteMotion(); this.remoteMotions.set(id, motion); }
+      motion.push(data, performance.now());
     }
     for (const [id, actor] of this.actors) {
-      if (!players.has(id) || id === playerId) { actor.destroy(); this.actors.delete(id); }
+      if (!players.has(id) || id === playerId) { actor.destroy(); this.actors.delete(id); this.remoteMotions.delete(id); }
     }
   }
 
   update(_time: number, delta: number) {
-    if (!reconnectAllowed || socket?.readyState !== WebSocket.OPEN) return;
-    const left = !inventoryUI.isOpen && (this.cursors.left.isDown || this.keys.A.isDown);
-    const right = !inventoryUI.isOpen && (this.cursors.right.isDown || this.keys.D.isDown);
-    const up = !inventoryUI.isOpen && (this.cursors.up.isDown || this.keys.W.isDown);
-    const down = !inventoryUI.isOpen && (this.cursors.down.isDown || this.keys.S.isDown);
+    if (!sessionReady || !reconnectAllowed || socket?.readyState !== WebSocket.OPEN) return;
+    const control = canControl();
+    if (observerMode) {
+      const observed = this.observedMotion.sample(performance.now());
+      if (observed) {
+        this.player.setPosition(observed.x, observed.y);
+        this.facing = observed.facing ?? 'down';
+        this.externallyMoving = Boolean(observed.moving);
+      }
+    }
+    const left = control && !inventoryUI.isOpen && (this.cursors.left.isDown || this.keys.A.isDown);
+    const right = control && !inventoryUI.isOpen && (this.cursors.right.isDown || this.keys.D.isDown);
+    const up = control && !inventoryUI.isOpen && (this.cursors.up.isDown || this.keys.W.isDown);
+    const down = control && !inventoryUI.isOpen && (this.cursors.down.isDown || this.keys.S.isDown);
     let dx = Number(right) - Number(left);
     let dy = Number(down) - Number(up);
     const wasMoving = this.moving;
@@ -346,8 +400,10 @@ class FarmScene extends Phaser.Scene {
     for (const [id, actor] of this.actors) {
       const data = players.get(id);
       if (!data) continue;
-      const direction = ['down', 'up', 'left', 'right'].includes(data.facing ?? '') ? data.facing : 'down';
-      const texture = skinFrame(data.skinId, direction, walkFrame(Boolean(data.moving)));
+      const rendered = this.remoteMotions.get(id)?.sample(performance.now()) ?? data;
+      actor.setPosition(rendered.x, rendered.y);
+      const direction = ['down', 'up', 'left', 'right'].includes(rendered.facing ?? '') ? rendered.facing : 'down';
+      const texture = skinFrame(data.skinId, direction, walkFrame(Boolean(rendered.moving)));
       (actor.getByName('body') as Phaser.GameObjects.Image).setTexture('farm', texture);
       actor.setDepth(actor.y + 20);
     }
@@ -356,7 +412,7 @@ class FarmScene extends Phaser.Scene {
     const target = this.targetTile();
     this.highlight.setPosition(target.x * TILE + TILE / 2, target.y * TILE + TILE / 2);
     this.highlight.setFillStyle(activeTool === 'hoe' ? 0xffefae : activeTool === 'water' ? 0xa9e6e0 : 0xd8efa8, 0.16);
-    if ((this.time.now - this.lastSent > 90 && this.moving) || wasMoving !== this.moving) {
+    if (control && ((this.time.now - this.lastSent > 90 && this.moving) || wasMoving !== this.moving)) {
       send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: this.moving });
       this.lastSent = this.time.now;
     }
@@ -378,6 +434,7 @@ const game = new Phaser.Game({
 
 document.querySelectorAll<HTMLButtonElement>('.tool').forEach((button) => {
   button.addEventListener('click', () => {
+    if (observerMode) return;
     activeTool = button.dataset.tool as Tool;
     document.querySelector('.tool.active')?.classList.remove('active');
     button.classList.add('active');
@@ -387,11 +444,12 @@ document.querySelectorAll<HTMLButtonElement>('.tool').forEach((button) => {
 window.addEventListener('keydown', (event) => {
   const key = event.key;
   if ((key === 'b' || key === 'B') && !event.repeat) { event.preventDefault(); inventoryUI.toggle(); }
-  if (inventoryUI.isOpen) return;
+  if (inventoryUI.isOpen || observerMode) return;
   if (['1', '2', '3', '4'].includes(key)) document.querySelector<HTMLButtonElement>(`.tool[data-tool="${({ '1': 'hoe', '2': 'water', '3': 'seed', '4': 'harvest' } as Record<string, string>)[key]}"]`)?.click();
 });
 
 document.querySelector('#clear-farm')?.addEventListener('click', () => {
+  if (observerMode) return;
   if (window.confirm('要清除这片农场里所有已开垦的土地吗？')) send({ type: 'reset' });
 });
 document.querySelector('#copy-room')?.addEventListener('click', async () => {
@@ -409,4 +467,19 @@ document.querySelector<HTMLButtonElement>('#toggle-panel')?.addEventListener('cl
 });
 
 window.addEventListener('beforeunload', () => { socket?.close(); game.destroy(true); });
+function updateModeToggle() {
+  const modeToggle = document.querySelector<HTMLAnchorElement>('#mode-toggle');
+  if (!modeToggle) return;
+  const target = new URL(location.href);
+  target.searchParams.set('user_id', userId);
+  if (observerMode) target.searchParams.delete('mode');
+  else target.searchParams.set('mode', 'observer');
+  modeToggle.href = target.pathname + target.search + target.hash;
+  modeToggle.textContent = observerMode ? '切换为控制' : '观察模式';
+  modeToggle.title = observerMode ? '切换到可操作模式' : '以只读方式观察农场';
+}
+if (observerMode) {
+  document.querySelector<HTMLElement>('.eyebrow')!.textContent = '只读观察';
+  document.querySelector<HTMLElement>('.game-footer')!.textContent = '观察模式 · 可查看农场动态和背包';
+}
 connect();

@@ -75,6 +75,9 @@ class UserIntegrationTests(unittest.TestCase):
     def socket(self, user_id=None):
         return connect(f"ws://127.0.0.1:{self.port}/ws/test?user_id={user_id or self.user_id}", open_timeout=3)
 
+    def observer_socket(self, user_id=None):
+        return connect(f"ws://127.0.0.1:{self.port}/ws/test?user_id={user_id or self.user_id}&mode=observer", open_timeout=3)
+
     def current(self):
         return next(user for user in self.api()[1] if user["user_id"] == self.user_id)
 
@@ -250,6 +253,81 @@ class UserIntegrationTests(unittest.TestCase):
         self.assertFalse(self.current()["online"])
         with self.socket() as returning:
             self.assertEqual(json.loads(returning.recv(timeout=3))["playerId"], welcome["playerId"])
+
+    def test_observers_can_watch_offline_position_without_creating_or_controlling_actor(self):
+        with self.socket() as player:
+            json.loads(player.recv(timeout=3))
+            self.receive_type(player, "state")
+            with self.observer_socket() as live_observer:
+                live_welcome = json.loads(live_observer.recv(timeout=3))
+                self.assertEqual(live_welcome["mode"], "observer")
+                live_observer.send(json.dumps({"type": "move", "x": 900, "y": 900}))
+                player.send(json.dumps({"type": "move", "x": 500, "y": 400, "facing": "left"}))
+                self.assertEqual(self.receive_type(player, "player")["player"]["x"], 500)
+                observed = self.receive_type(live_observer, "player")["player"]
+                self.assertEqual((observed["x"], observed["y"]), (500, 400))
+
+        self.assertFalse(self.current()["online"])
+        with self.observer_socket() as first, self.observer_socket() as second, self.observer_socket() as third:
+            for observer in (first, second, third):
+                welcome = json.loads(observer.recv(timeout=3))
+                self.assertEqual(welcome["mode"], "observer")
+                self.assertEqual((welcome["player"]["x"], welcome["player"]["y"], welcome["player"]["facing"]), (500, 400, "left"))
+                self.assertIsNotNone(welcome["inventory"])
+            first.send(json.dumps({"type": "move", "x": 900, "y": 900}))
+            self.assertEqual(self.api(path="/api/rooms/test")[1]["players"], {})
+            self.assertFalse(self.current()["online"])
+
+    def test_observer_connection_rejects_every_mutation_even_with_forged_identity(self):
+        with self.socket() as controller:
+            self.receive_type(controller, "welcome")
+            self.receive_type(controller, "state")
+            controller.send(json.dumps({"type": "move", "x": 510, "y": 410, "facing": "left"}))
+            self.receive_type(controller, "player")
+            controller.send(json.dumps({"type": "reset"}))
+            self.receive_type(controller, "state")
+            controller.send(json.dumps({"type": "plot", "action": "hoe", "x": 20, "y": 20}))
+            self.receive_type(controller, "plot")
+            before_inventory = self.api_as("GET", "/api/me/inventory")[1]
+            with self.observer_socket() as observer:
+                self.receive_type(observer, "welcome")
+                self.receive_type(observer, "state")
+                for action in (
+                    {"type": "move", "x": 900, "y": 900},
+                    {"type": "plot", "action": "seed", "x": 20, "y": 20},
+                    {"type": "inventory", "action": "sort"},
+                    {"type": "reset"}, {"type": "leave"},
+                ):
+                    observer.send(json.dumps(action))
+                    rejection = self.receive_type(observer, "action_result")
+                    self.assertEqual((rejection["status"], rejection["message"]), (403, "Observer is read-only"))
+                # A message cannot upgrade the role established by this WebSocket handshake.
+                observer.send(json.dumps({"type": "move", "x": 900, "y": 900,
+                                          "mode": "player", "user_id": self.user_id}))
+                controller.send(json.dumps({"type": "move", "x": 511, "y": 410}))
+                self.assertEqual(self.receive_type(observer, "player")["player"]["x"], 511)
+                room = self.api(path="/api/rooms/test")[1]
+                self.assertEqual(room["players"][self.user_id]["x"], 511)
+                self.assertIn("20,20", room["plots"])
+                self.assertFalse(room["plots"]["20,20"].get("seed"))
+                self.assertEqual(self.api_as("GET", "/api/me/inventory")[1], before_inventory)
+
+    def test_background_flush_persists_last_http_movement_without_another_action(self):
+        room_id = "tail-" + self.user_id
+        for x in (300, 301, 302):
+            self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room_id}",
+                                       {"type": "move", "x": x, "y": 350, "facing": "right"})[0], 200)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with self.database.connection() as connection:
+                row = connection.execute("SELECT x, y, facing FROM player_positions WHERE room_id = %s AND user_id = %s",
+                                         (room_id, self.user_id)).fetchone()
+            if row and row["x"] == 302:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(row)
+        self.assertEqual((row["x"], row["y"], row["facing"]), (302, 350, "right"))
+        self.api_as("POST", f"/api/me/actions?room_id={room_id}", {"type": "leave"})
 
     def test_http_actor_can_leave_without_leaking_a_room_entity(self):
         room = "api-" + self.user_id

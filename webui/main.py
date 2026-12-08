@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from psycopg import sql
 
 from database import db_session, execute
+from positions import PositionWriter
 from map_data import DEFAULT_MAP, MapSave
 from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
 
@@ -25,6 +27,9 @@ app = FastAPI(title="Little Acre", version="0.1.0")
 WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
 MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] / 2
 rooms: dict[str, dict[str, Any]] = {}
+POSITION_SAVE_INTERVAL = 1.0
+position_writer = PositionWriter()
+position_task: asyncio.Task | None = None
 webui_dir = Path(__file__).parent
 frontend_dist = webui_dir / "frontend" / "dist"
 SKINS = json.loads((webui_dir / "frontend/src/assets/skins.json").read_text(encoding="utf-8"))
@@ -67,13 +72,32 @@ def initialize_database() -> None:
             revision INTEGER NOT NULL,
             updated_at TEXT NOT NULL
         )""")
+        execute(connection, """CREATE TABLE IF NOT EXISTS player_positions (
+            room_id TEXT NOT NULL,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            x DOUBLE PRECISION NOT NULL,
+            y DOUBLE PRECISION NOT NULL,
+            facing TEXT NOT NULL DEFAULT 'down',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (room_id, user_id)
+        )""")
         execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
                 ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
 
 @app.on_event("startup")
 async def startup() -> None:
-    initialize_database()
+    global position_task
+    await asyncio.to_thread(initialize_database)
+    position_task = asyncio.create_task(position_writer.run(POSITION_SAVE_INTERVAL))
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    position_writer.stop.set()
+    if position_task is not None:
+        await position_task
+    await position_writer.flush()
 
 
 def validate_user_id(user_id: str) -> str:
@@ -106,7 +130,8 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
 
 async def sync_inventory(user_id: str) -> None:
     for room in tuple(rooms.values()):
-        for active_socket in tuple(room["player_sockets"].get(user_id, set())):
+        active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
+        for active_socket in active_sockets:
             try:
                 await active_socket.send_json({"type": "inventory", "inventory": user_inventory(user_id)})
             except (RuntimeError, WebSocketDisconnect, OSError):
@@ -132,7 +157,7 @@ class UserUpdate(BaseModel):
 
 
 def get_room(room_id: str) -> dict[str, Any]:
-    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "plots": {}, "sockets": set(), "api_players": set()})
+    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "observer_sockets": {}, "plots": {}, "sockets": set(), "api_players": set()})
 
 
 def public_state(room_id: str) -> dict[str, Any]:
@@ -153,7 +178,10 @@ async def broadcast(room_id: str, message: dict[str, Any]) -> None:
 async def disconnect_user(user_id: str, reason: str) -> None:
     for room_id, room in tuple(rooms.items()):
         room["api_players"].discard(user_id)
-        removed = room["player_sockets"].pop(user_id, set())
+        removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
+        player = room["players"].get(user_id)
+        if player is not None and reason != "User deleted":
+            await save_position(room_id, player)
         changed = room["players"].pop(user_id, None) is not None
         for active_socket in tuple(removed):
             room["sockets"].discard(active_socket)
@@ -290,6 +318,7 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
 @app.delete("/api/admin/users/{user_id}")
 async def delete_user(user_id: str) -> dict[str, bool]:
     validate_user_id(user_id)
+    position_writer.forget(user_id)
     with db_session() as connection:
         cursor = execute(connection, "DELETE FROM users WHERE user_id = %s", (user_id,))
         if cursor.rowcount == 0:
@@ -374,22 +403,46 @@ async def room_state(room_id: str) -> dict[str, Any]:
     return public_state(room_id)
 
 
-def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
-    room = get_room(room_id)
-    return room["players"].setdefault(user["user_id"], {
+def stored_position(room_id: str, user_id: str) -> dict[str, Any] | None:
+    with db_session() as connection:
+        row = execute(connection, "SELECT x, y, facing FROM player_positions WHERE room_id = %s AND user_id = %s",
+                      (room_id, user_id)).fetchone()
+    return dict(row) if row else None
+
+
+async def save_position(room_id: str, player: dict[str, Any]) -> None:
+    position_writer.queue(room_id, player)
+    await position_writer.flush()
+
+
+def make_room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    position = stored_position(room_id, user["user_id"]) or {
+        "x": WORLD["tileSize"] * 8, "y": WORLD["tileSize"] * 6, "facing": "down"}
+    return {
         "id": user["user_id"], "userId": user["user_id"],
         "name": user["display_name"], "skinId": user["skin_id"],
-        "x": WORLD["tileSize"] * 8, "y": WORLD["tileSize"] * 6,
-        "facing": "down", "moving": False,
-    })
+        **position, "moving": False,
+    }
 
 
-async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None) -> dict[str, Any]:
+def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    room = get_room(room_id)
+    player = room["players"].get(user["user_id"])
+    if player is None:
+        player = make_room_actor(room_id, user)
+        room["players"][user["user_id"]] = player
+    return player
+
+
+async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None, *, read_only: bool = False) -> dict[str, Any]:
+    if read_only:
+        raise HTTPException(403, "Observer is read-only")
     room = get_room(room_id)
     kind = message["type"]
     if kind == "move":
         if not move_player(player, message):
             raise HTTPException(400, "Invalid movement")
+        position_writer.queue(room_id, player)
         await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
         return {"player": player}
     if kind == "inventory":
@@ -403,6 +456,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         await broadcast(room_id, public_state(room_id))
         return {"plots": {}}
     if kind == "leave":
+        await save_position(room_id, player)
         room["api_players"].discard(player["id"])
         if not room["player_sockets"].get(player["id"]):
             room["players"].pop(player["id"], None)
@@ -505,17 +559,22 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
         await reject_socket(socket, "User disabled")
         return
     room = get_room(room_id)
-    if room["player_sockets"].get(user_id):
+    observer = socket.query_params.get("mode") == "observer"
+    if not observer and room["player_sockets"].get(user_id):
         await reject_socket(socket, "User already connected")
         return
-    player = room_actor(room_id, user)
+    player = (room["players"].get(user_id) or make_room_actor(room_id, user)) if observer else room_actor(room_id, user)
     connection_id = uuid.uuid4().hex
     # Reserve before the first await so simultaneous handshakes cannot both pass.
-    room["player_sockets"].setdefault(user_id, set()).add(socket)
+    if observer:
+        room["observer_sockets"].setdefault(user_id, set()).add(socket)
+    else:
+        room["player_sockets"].setdefault(user_id, set()).add(socket)
     room["sockets"].add(socket)
     try:
         await socket.send_json({
-            "type": "welcome", "playerId": user_id, "userId": user_id,
+            "type": "welcome", "mode": "observer" if observer else "player",
+            "playerId": user_id, "userId": user_id,
             "connectionId": connection_id, "displayName": user["display_name"],
             "inventory": inventory, "world": WORLD, "player": player, **load_map(),
         })
@@ -528,23 +587,35 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
                 message = GameAction.model_validate(raw).model_dump(exclude_none=True)
             except (ValueError, TypeError, ValidationError):
                 continue
-            if socket not in room["player_sockets"].get(user_id, set()):
+            sockets = room["observer_sockets"] if observer else room["player_sockets"]
+            if socket not in sockets.get(user_id, set()):
                 break
             try:
-                await apply_action(room_id, player, message, connection_id)
+                await apply_action(room_id, player, message, connection_id, read_only=observer)
             except HTTPException as error:
-                if error.status_code == 409:
-                    await socket.send_json({"type": "action_result", "message": error.detail})
+                if error.status_code in (403, 409):
+                    await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail})
     except (WebSocketDisconnect, OSError):
         pass
     finally:
         room["sockets"].discard(socket)
-        connections = room["player_sockets"].get(user_id, set())
-        connections.discard(socket)
-        if not connections:
-            room["player_sockets"].pop(user_id, None)
-            if user_id not in room["api_players"]:
-                room["players"].pop(user_id, None)
+        if observer:
+            observers = room["observer_sockets"].get(user_id, set())
+            observers.discard(socket)
+            if not observers:
+                room["observer_sockets"].pop(user_id, None)
+        else:
+            connections = room["player_sockets"].get(user_id, set())
+            was_controller = socket in connections
+            connections.discard(socket)
+            if not connections:
+                room["player_sockets"].pop(user_id, None)
+                player = room["players"].get(user_id)
+                if was_controller and player is not None:
+                    # Keep the latest in-memory actor available while the final save runs.
+                    await save_position(room_id, player)
+                if not room["player_sockets"].get(user_id) and user_id not in room["api_players"]:
+                    room["players"].pop(user_id, None)
         await broadcast(room_id, public_state(room_id))
 
 

@@ -44,6 +44,12 @@ html,body,#app{width:100%;height:100%;min-height:0;overflow:hidden}
   .toast{bottom:94px}
 }
 
+#mode-toggle{width:auto;padding:0 8px;font-size:11px;white-space:nowrap}
+body.observer-mode .tool-list,body.observer-mode #clear-farm{display:none}
+body.observer-mode .section-label:has(#clear-farm){display:none}
+body.observer-mode .game-footer{justify-content:center}
+body.observer-mode #sort-inventory{display:none}
+body.observer-mode .tool{pointer-events:none;opacity:.55}
 /* Original 32px pixel-art toolbar and inventory sprites. */
 .tool-icon img,.item-emoji img{display:block;width:28px;height:28px;object-fit:contain;image-rendering:pixelated;image-rendering:crisp-edges}
 .item-emoji img{width:25px;height:25px}

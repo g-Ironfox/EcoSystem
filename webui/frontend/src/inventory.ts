@@ -17,10 +17,10 @@ export class InventoryUI {
   private grid = document.querySelector<HTMLElement>('#inventory-grid')!;
   private detail = document.querySelector<HTMLElement>('#inventory-detail')!;
 
-  constructor(private sort: () => void, private equipSeeds: () => void) {
+  constructor(private sort: () => void, private equipSeeds: () => void, private readOnly = false) {
     document.querySelector('#open-inventory')!.addEventListener('click', () => this.toggle());
     document.querySelector('#close-inventory')!.addEventListener('click', () => this.dialog.close());
-    document.querySelector('#sort-inventory')!.addEventListener('click', () => this.sort());
+    document.querySelector('#sort-inventory')!.addEventListener('click', () => { if (!this.readOnly) this.sort(); });
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-filter]').forEach(button => {
       button.addEventListener('click', () => {
         this.filter = button.dataset.inventoryFilter!;
@@ -33,6 +33,11 @@ export class InventoryUI {
       if (event.target === this.dialog && (event.clientX < bounds.left || event.clientX > bounds.right
         || event.clientY < bounds.top || event.clientY > bounds.bottom)) this.dialog.close();
     });
+  }
+
+  setReadOnly(readOnly: boolean) {
+    this.readOnly = readOnly;
+    this.render();
   }
 
   get isOpen() { return this.dialog.open; }
@@ -62,7 +67,7 @@ export class InventoryUI {
     document.querySelector('#inventory-status')!.textContent = `已用 ${used} 格 · 空余 ${state.capacity - used} 格 · 每格最多 ${state.stackLimit} 个`;
     const seeds = state.slots.reduce((total, slot) => total + (slot?.itemId === 'turnip_seed' ? slot.quantity : 0), 0);
     document.querySelector('#seed-count')!.textContent = `播种 · ${seeds} 个`;
-    document.querySelector('#sort-inventory')!.removeAttribute('disabled');
+    document.querySelector<HTMLButtonElement>('#sort-inventory')!.toggleAttribute('disabled', this.readOnly);
     const preview = document.querySelector('#inventory-preview')!;
     preview.replaceChildren();
     const totals = new Map<string, number>();
@@ -136,7 +141,7 @@ export class InventoryUI {
     const description = document.createElement('p');
     description.textContent = item.description;
     this.detail.append(this.icon(slot.itemId), name, meta, description);
-    if (slot.itemId === 'turnip_seed') {
+    if (slot.itemId === 'turnip_seed' && !this.readOnly) {
       const equip = document.createElement('button');
       equip.type = 'button';
       equip.className = 'backpack-button';
