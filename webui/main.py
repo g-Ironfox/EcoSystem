@@ -23,7 +23,7 @@ from database import db_session, execute
 from positions import PositionWriter
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
-from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots
+from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
 
 from machines import MACHINE_TYPES, MachineError, advance_job, job_event, machine_rules, start_job
 
@@ -83,6 +83,7 @@ def initialize_database() -> None:
             body TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )""")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starter_tools_granted BOOLEAN NOT NULL DEFAULT FALSE")
         execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
             map_id TEXT PRIMARY KEY,
             body TEXT NOT NULL,
@@ -145,19 +146,26 @@ def ensure_user(user_id: str) -> dict[str, Any]:
         return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
-def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False) -> dict[str, Any]:
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None) -> dict[str, Any]:
     with db_session() as connection:
-        # Serialize read/modify/write across tabs and server connections.
-        execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
+        # Serialize ownership checks, grants and mutations across tabs and server connections.
+        execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
                 (user_id, json.dumps(starter_slots()), utc_now()))
-        row = execute(connection, "SELECT body FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        row = execute(connection, "SELECT body, starter_tools_granted FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
         slots = json.loads(row["body"])
+        pending = []
+        if not row["starter_tools_granted"]:
+            slots, pending = grant_legacy_tools(slots)
+        if required_item is not None:
+            require_plot_item(slots, required_item, plot_action)
         if item_id is not None or sort or changes is not None:
             slots = change_items(slots, changes) if changes is not None else sort_slots(slots) if sort else change_item(slots, item_id, delta)
-        if not preview and (item_id is not None or sort or changes is not None):
-            execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s WHERE user_id = %s",
-                    (json.dumps(slots), utc_now(), user_id))
-    return inventory_state(slots)
+        if pending:
+            slots, pending = grant_legacy_tools(slots)
+        if not preview and (not row["starter_tools_granted"] or item_id is not None or sort or changes is not None):
+            execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
+                    (json.dumps(slots), utc_now(), not pending, user_id))
+    return {**inventory_state(slots), "pendingStarterItems": pending}
 
 
 async def sync_inventory(user_id: str) -> None:
@@ -424,6 +432,7 @@ class GameAction(BaseModel):
     moving: bool = False
     action: str | None = None
     seed_id: str | None = None
+    item_id: str | None = None
     machine_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     job_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
@@ -601,11 +610,15 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
             raise HTTPException(409, f"{name}占用了这块土地，请靠近后按住空格操作")
         terrain = terrain_at(document, x, y)
         try:
+            # Older clients may omit item_id; they still need the corresponding backpack item.
+            held_id = message.get("item_id") or ({"hoe": "hoe", "water": "water", "harvest": "scythe"}.get(action) if action != "seed" else message.get("seed_id") or "turnip_seed")
             transition = interact(terrain, room["plots"].get(key, {"x": x, "y": y}), action,
                                   now_ms=int(time.time() * 1000), growth_ms=GROWTH_SECONDS * 1000,
-                                  seed_id=message.get("seed_id", "turnip_seed"))
+                                  seed_id=held_id if action == "seed" else "turnip_seed")
             # The plan has no side effects. Failed inventory checks leave the plot untouched.
-            inventory = user_inventory(player["userId"], transition.item, transition.delta) if transition.item else None
+            inventory = user_inventory(player["userId"], transition.item, transition.delta, required_item=held_id, plot_action=action)
+            if transition.item is None:
+                inventory = None
         except (PlotError, InventoryError) as error:
             raise HTTPException(409, str(error)) from error
         plot, feedback = transition.plot, transition.message

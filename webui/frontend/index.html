@@ -31,7 +31,7 @@
                 <p class="machine-hint" data-machine-hint>按住空格或长按机器 10 秒 · 满格后产出</p>
               </div>
             </section><div class="toast" id="toast" aria-live="polite"></div></div>
-          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用工具</span><span>靠近机器，按住空格加工</span></div>
+          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用手持物品</span><span>靠近机器，按住空格加工</span></div>
           <nav class="hotbar" id="hotbar" aria-label="快捷栏"></nav>
         </section>
         <aside class="side-panel collapsed" id="farm-panel">
@@ -50,7 +50,7 @@
     <dialog id="inventory-dialog" class="inventory-dialog" aria-labelledby="inventory-title" aria-describedby="inventory-status">
       <header class="backpack-heading"><div><span class="eyebrow">随身收纳 · LITTLE ACRE</span><h2 id="inventory-title">我的背包</h2></div><button class="icon-button" id="close-inventory" aria-label="关闭背包" autofocus>×</button></header>
       <p class="backpack-status" id="inventory-status" aria-live="polite">正在读取背包…</p>
-      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
+      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="tools" aria-pressed="false">工具</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
       <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
       <div class="inventory-detail" id="inventory-detail">选择物品查看用途，放入底部快捷栏即可拿在手上。</div>
       <footer class="backpack-footer"><span>物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>

@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from websockets.sync.client import connect
 from test_support import PostgresTestDatabase
 
-from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots
+from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots, STARTER_TOOLS, grant_legacy_tools, require_plot_item
 
 
 def count(slots, item_id):
@@ -57,6 +57,28 @@ class InventoryRulesTests(unittest.TestCase):
         self.assertEqual([s["quantity"] for s in sorted_slots if s], [1, 99, 11])
         self.assertEqual(count(sorted_slots, "wood"), 110)
         self.assertIsNone(slots[0])
+
+    def test_equipment_is_inventory_and_legacy_grants_are_atomic(self):
+        slots = starter_slots()
+        for item_id, action in [("hoe", "hoe"), ("water", "water"), ("scythe", "harvest")]:
+            self.assertEqual(count(slots, item_id), 1)
+            require_plot_item(slots, item_id, action)
+            with self.assertRaises(InventoryError):
+                require_plot_item(change_item(slots, item_id, -1), item_id, action)
+        with self.assertRaises(InventoryError):
+            require_plot_item(slots, "wood", "hoe")
+        self.assertEqual(sort_slots(slots), sort_slots(sort_slots(slots)))
+        full = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
+        upgraded, pending = grant_legacy_tools(full)
+        self.assertEqual(upgraded, full)
+        self.assertEqual(pending, list(STARTER_TOOLS))
+        full[-3:] = [None] * 3
+        upgraded, pending = grant_legacy_tools(full)
+        self.assertEqual(pending, [])
+        self.assertEqual(count(upgraded, "wood"), 99 * 21)
+        for item_id in STARTER_TOOLS:
+            self.assertEqual(count(upgraded, item_id), 1)
+        self.assertEqual(grant_legacy_tools(upgraded), (upgraded, []))
 
 
 class InventoryIntegrationTests(unittest.TestCase):
@@ -200,9 +222,9 @@ class InventoryIntegrationTests(unittest.TestCase):
     def test_seed_exhaustion_does_not_change_plot(self):
         ws, _ = self.open_player()
         with ws:
-            self.replace_slots([None] * CAPACITY)
+            self.replace_slots([{ "itemId": item_id, "quantity": 1 } for item_id in STARTER_TOOLS] + [None] * (CAPACITY - 3))
             self.action(ws, "hoe")
-            self.assertIn("不足", self.action(ws, "seed", expected="action_result")["message"])
+            self.assertIn("没有", self.action(ws, "seed", expected="action_result")["message"])
             self.action(ws, "water")
             self.assertNotIn("seed", self.action(ws, "water")["plot"])
 
@@ -216,7 +238,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             self.receive(ws, "inventory")
             self.assertIn("没成熟", self.action(ws, "harvest", expected="action_result")["message"])
             time.sleep(1.1)
-            full = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
+            full = [{"itemId": "scythe", "quantity": 1}] + [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY - 1)]
             self.replace_slots(full)
             self.assertIn("已满", self.action(ws, "harvest", expected="action_result")["message"])
             full[-1] = None
@@ -246,3 +268,39 @@ class InventoryIntegrationTests(unittest.TestCase):
             one.send(json.dumps({"type": "inventory", "action": "sort"}))
             self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip"), 0)
             self.assertEqual(count(other_welcome["inventory"]["slots"], "turnip_seed"), 12)
+
+
+    def test_legacy_grant_persists_once_and_defers_without_losing_full_bags(self):
+        ws, welcome = self.open_player()
+        with ws:
+            legacy = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
+            with self.database.connection() as connection:
+                connection.execute("UPDATE user_inventories SET body = %s, starter_tools_granted = FALSE WHERE user_id = %s", (json.dumps(legacy), self.user))
+            def inventory():
+                with urlopen(self.base + f"/api/me/inventory?user_id={self.user}", timeout=3) as response:
+                    return json.load(response)
+            pending = inventory()
+            self.assertEqual(pending["slots"], legacy)
+            self.assertEqual(pending["pendingStarterItems"], list(STARTER_TOOLS))
+            legacy[-3:] = [None] * 3
+            self.replace_slots(legacy)
+            granted = inventory()
+            self.assertEqual(granted["pendingStarterItems"], [])
+            self.assertEqual(count(granted["slots"], "wood"), 99 * 21)
+            self.assertEqual(granted, inventory())
+            self.replace_slots(change_item(granted["slots"], "hoe", -1))
+            self.assertEqual(count(inventory()["slots"], "hoe"), 0, "a claimed tool is never respawned on read")
+
+    def test_missing_or_mismatched_held_item_cannot_change_plots(self):
+        ws, welcome = self.open_player()
+        with ws:
+            self.replace_slots(change_item(welcome["inventory"]["slots"], "hoe", -1))
+            self.assertIn("背包中没有锄头", self.action(ws, "hoe", expected="action_result")["message"])
+            ws.send(json.dumps({"type": "plot", "action": "hoe", "item_id": "water", "x": 68, "y": 44}))
+            self.assertIn("不能", self.receive(ws, "action_result")["message"])
+            self.replace_slots(welcome["inventory"]["slots"])
+            self.assertTrue(self.action(ws, "hoe")["plot"]["tilled"])
+            with urlopen(self.base + f"/api/me/inventory?user_id={self.user}", timeout=3) as response:
+                inventory = json.load(response)
+            for item_id in STARTER_TOOLS:
+                self.assertEqual(count(inventory["slots"], item_id), 1)

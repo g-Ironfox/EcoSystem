@@ -14,6 +14,7 @@ const machineSource = (await readFile(new URL('../src/machine-interaction.ts', i
 const machineModel = await import('data:text/javascript;base64,' + Buffer.from(compile(machineSource)).toString('base64'));
 const handModel = await import('data:text/javascript;base64,' + Buffer.from(compile(await readFile(new URL('../src/hotbar-model.ts', import.meta.url), 'utf8'))).toString('base64'));
 const source = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8');
+const itemDefinitions = Object.fromEntries(Object.entries({ hoe: 'hoe', water: 'water', scythe: 'harvest', turnip_seed: 'seed', wheat_seed: 'seed' }).map(([id, plotAction]) => [id, { name: id, plotAction }]));
 const mainJs = compile(source.replace(/^import .*;$/gm, ''));
 
 function client(mode = 'observer') {
@@ -40,10 +41,10 @@ function client(mode = 'observer') {
   class Inventory { isOpen = false; update() {} setReadOnly() {} }
   class Hotbar {
     model = new handModel.HotbarModel();
-    state;
+    state = { items: itemDefinitions, slots: ['hoe', 'water', 'scythe'].map(itemId => ({ itemId, quantity: 1 })) };
     get selection() { return this.model.selection; }
     setReadOnly() {} setUser() {}
-    update(state) { this.state = state; }
+    update(state) { this.state = { ...state, items: { ...itemDefinitions, ...state.items } }; }
     select(index) { this.model.select(index); }
   }
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
@@ -70,7 +71,7 @@ test('observer ignores held movement keys, tool input and direct sends after han
   c.welcome('observer');
   c.scene.syncLocalPosition({ x: 256, y: 192, skinId: 'farmer-0', facing: 'down', moving: false }, true);
   for (let frame = 0; frame < 60; frame++) c.scene.update(frame * 16, 16);
-  c.scene.useTool({ x: 20, y: 20 });
+  c.scene.useHeldItem({ x: 20, y: 20 });
   for (const type of ['move', 'plot', 'inventory', 'reset', 'leave']) c.send({ type });
   assert.equal(c.scene.player.x, 256);
   assert.equal(c.scene.player.y, 192);
@@ -106,12 +107,12 @@ test('tool input uses terrain guards before sending and accepts saved soil direc
   c.welcome('player');
   for (const type of ['path', 'water']) {
     c.setMap({ terrain: [{ x: 20, y: 20, type }] });
-    c.scene.useTool({ x: 20, y: 20 });
+    c.scene.useHeldItem({ x: 20, y: 20 });
   }
   assert.equal(c.socket.sent.length, 0);
   c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }] });
-  c.scene.useTool({ x: 20, y: 20 });
-  assert.deepEqual(c.socket.sent, [{ type: 'plot', x: 20, y: 20, action: 'hoe' }]);
+  c.scene.useHeldItem({ x: 20, y: 20 });
+  assert.deepEqual(c.socket.sent, [{ type: 'plot', item_id: 'hoe', x: 20, y: 20, action: 'hoe' }]);
 });
 
 
@@ -177,10 +178,10 @@ test('selected seed type drives plot messages and exhausted seeds cannot send', 
   c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }], objects: [] });
   c.hotbar.update({ slots: [{ itemId: 'wheat_seed', quantity: 2 }], items: {} });
   c.hotbar.select(4);
-  c.scene.useTool({ x: 20, y: 20 });
-  assert.deepEqual(c.socket.sent, [{ type: 'plot', action: 'seed', x: 20, y: 20, seed_id: 'wheat_seed' }]);
+  c.scene.useHeldItem({ x: 20, y: 20 });
+  assert.deepEqual(c.socket.sent, [{ type: 'plot', item_id: 'wheat_seed', action: 'seed', x: 20, y: 20, seed_id: 'wheat_seed' }]);
   c.hotbar.update({ slots: [], items: {} });
-  c.scene.useTool({ x: 20, y: 20 });
+  c.scene.useHeldItem({ x: 20, y: 20 });
   assert.equal(c.socket.sent.length, 1);
 });
 
@@ -190,7 +191,7 @@ test('materials and empty slots never fall back to hoeing a plot', () => {
   c.setMap({ terrain: [], objects: [] });
   for (const index of [5, 6]) {
     c.hotbar.select(index);
-    c.scene.useTool({ x: 20, y: 20 });
+    c.scene.useHeldItem({ x: 20, y: 20 });
   }
   assert.equal(c.socket.sent.length, 0);
 });
@@ -221,21 +222,36 @@ test('the scythe harvests mature crops and refuses empty or growing plots', () =
   c.welcome('player');
   c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }], objects: [] });
   c.hotbar.select(3);
-  assert.deepEqual(c.hotbar.selection, { kind: 'tool', id: 'scythe' });
-  c.scene.useTool({ x: 20, y: 20 });
+  assert.deepEqual(c.hotbar.selection, { id: 'scythe' });
+  c.scene.useHeldItem({ x: 20, y: 20 });
   assert.equal(c.socket.sent.length, 0, 'empty soil cannot be harvested');
   for (const seed of ['turnip', 'wheat']) {
     c.socket.message({ type: 'state', players: {}, serverTime: Date.now(), plots: {
       '20,20': { x: 20, y: 20, tilled: true, watered: true, seed, maturesAt: Date.now() + 60000 },
     } });
     const before = c.socket.sent.length;
-    c.scene.useTool({ x: 20, y: 20 });
+    c.scene.useHeldItem({ x: 20, y: 20 });
     assert.equal(c.socket.sent.length, before, 'growing crops cannot be harvested');
     c.socket.message({ type: 'state', players: {}, serverTime: Date.now(), plots: {
       '20,20': { x: 20, y: 20, tilled: true, watered: true, seed, maturesAt: Date.now() - 1000 },
     } });
-    c.scene.useTool({ x: 20, y: 20 });
-    assert.deepEqual(c.socket.sent.at(-1), { type: 'plot', x: 20, y: 20, action: 'harvest' });
+    c.scene.useHeldItem({ x: 20, y: 20 });
+    assert.deepEqual(c.socket.sent.at(-1), { type: 'plot', item_id: 'scythe', x: 20, y: 20, action: 'harvest' });
     assert.equal(c.socket.sent.length, before + 1);
   }
+});
+
+
+test('equipment can move to any slot and cannot act without backpack ownership', () => {
+  const c = client('player'); c.welcome('player');
+  c.setMap({ terrain: [], objects: [] });
+  c.hotbar.model.assign('hoe', 7);
+  c.scene.useHeldItem({ x: 20, y: 20 });
+  assert.equal(c.socket.sent.at(-1).item_id, 'hoe');
+  c.hotbar.update({ slots: [], items: itemDefinitions });
+  c.scene.useHeldItem({ x: 21, y: 20 });
+  assert.equal(c.socket.sent.length, 1);
+  c.hotbar.model.clear(7);
+  c.scene.useHeldItem({ x: 21, y: 20 });
+  assert.equal(c.socket.sent.length, 1);
 });

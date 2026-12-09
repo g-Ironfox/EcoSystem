@@ -143,4 +143,4 @@ class PlotCommitTests(unittest.IsolatedAsyncioTestCase):
                 for user in ("one", "two")
             ], return_exceptions=True)
             self.assertEqual(sum(isinstance(result, HTTPException) for result in results), 1)
-            inventory.assert_called_once_with("one", "turnip", 1)
+            inventory.assert_called_once_with("one", "turnip", 1, required_item="scythe", plot_action="harvest")

@@ -1,10 +1,11 @@
 import { ITEM_ICONS } from './item-assets';
+import type { PlotAction } from './plot-model';
 import type { Hotbar } from './hotbar';
 
-export type Item = { name: string; category: string; description: string };
+export type Item = { name: string; category: string; description: string; plotAction?: PlotAction; hint?: string };
 type Slot = { itemId: string; quantity: number } | null;
-export type InventoryState = { capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
-const CATEGORIES: Record<string, string> = { seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
+export type InventoryState = { pendingStarterItems?: string[]; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
+const CATEGORIES: Record<string, string> = { tools: '工具', seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
 
 export class InventoryUI {
   private state: InventoryState | undefined;
@@ -61,6 +62,7 @@ export class InventoryUI {
     const used = state.slots.filter(Boolean).length;
     document.querySelector('#inventory-capacity')!.textContent = `${used} / ${state.capacity} 格`;
     document.querySelector('#inventory-status')!.textContent = `已用 ${used} 格 · 空余 ${state.capacity - used} 格 · 每格最多 ${state.stackLimit} 个`;
+    if (state.pendingStarterItems?.length) document.querySelector('#inventory-status')!.textContent += ` · 请空出 ${state.pendingStarterItems.length} 格，领取旧存档农具`;
     document.querySelector<HTMLButtonElement>('#sort-inventory')!.disabled = this.readOnly;
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-filter]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.inventoryFilter === this.filter));
@@ -121,5 +123,12 @@ export class InventoryUI {
       targets.append(button);
     }
     this.detail.append(equip, label, targets);
+    const boundIndex = this.hotbar.slots.findIndex(current => current?.id === slot.itemId);
+    if (boundIndex >= 0) {
+      const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'text-button';
+      clear.textContent = '移出快捷栏';
+      clear.addEventListener('click', () => { this.hotbar.clear(boundIndex); this.render(); });
+      this.detail.append(clear);
+    }
   }
 }

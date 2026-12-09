@@ -241,9 +241,9 @@ class FarmScene extends Phaser.Scene {
         event.preventDefault();
         const machine = nearestMachine(currentMap, this.player.x, this.player.y);
         const hand = hotbar.selection;
-        const matchesMachine = machine && hand?.kind === 'item' && hand.id in machineDefinitions[machine.type as keyof typeof machineDefinitions].input;
-        if (machine && (matchesMachine || !plotActionFor(hand))) this.beginMachine(machine, 'keyboard');
-        else this.useTool();
+        const matchesMachine = machine && hand && hand.id in machineDefinitions[machine.type as keyof typeof machineDefinitions].input;
+        if (machine && (matchesMachine || !plotActionFor(hand, hotbar.state))) this.beginMachine(machine, 'keyboard');
+        else this.useHeldItem();
       }
     });
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
@@ -253,7 +253,7 @@ class FarmScene extends Phaser.Scene {
       if (machine) { this.beginMachine(machine, 'pointer'); return; }
       const tile = this.tileAt(pointer.worldX, pointer.worldY);
       this.faceTile(tile.x, tile.y);
-      this.useTool(tile);
+      this.useHeldItem(tile);
     });
     this.input.keyboard!.on('keyup-SPACE', () => this.machineInteraction?.cancel('keyboard'));
     this.input.on('pointerup', () => this.machineInteraction?.cancel('pointer'));
@@ -392,7 +392,7 @@ class FarmScene extends Phaser.Scene {
     this.machinePanel?.render(nearest, interaction, performance.now(), control && !inventoryUI.isOpen, nearest ? machineInputError(hotbar.selection, hotbar.state, machineDefinitions[nearest.type as keyof typeof machineDefinitions].input) : undefined);
   }
 
-  private useTool(target = this.targetTile()) {
+  private useHeldItem(target = this.targetTile()) {
     if (observerMode || inventoryUI.isOpen) return;
     if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
     const tile = target;
@@ -403,13 +403,13 @@ class FarmScene extends Phaser.Scene {
     }
     if (machineAtPoint(currentMap, tile.x * TILE + TILE / 2, tile.y * TILE + TILE / 2)) { notify('机器占用了这块土地，请靠近后按住空格或长按机器操作'); return; }
     const hand = hotbar.selection;
-    const action = plotActionFor(hand);
-    if (!action) { notify(hand ? '这个物品暂时不能用于地块，请对准对应的机器' : '当前空手，请先选择工具或种子'); return; }
-    if (action === 'seed' && hand?.kind === 'item' && itemQuantity(hotbar.state, hand.id) < 1) { notify('种子已经用完，获取后会自动补充到快捷栏'); return; }
+    const action = plotActionFor(hand, hotbar.state);
+    if (!action) { notify(hand ? '这个物品暂时不能用于地块，请对准对应的机器' : '当前空手，请先选择要使用的物品'); return; }
+    if (!hand || itemQuantity(hotbar.state, hand.id) < 1) { notify('背包中没有这个物品，获取后会自动补充到快捷栏'); return; }
     const error = interactionError(currentMap, plots, tile.x, tile.y, action, Date.now() + serverOffset);
     if (error) { notify(error); return; }
-    send({ type: 'plot', x: tile.x, y: tile.y, action,
-      ...(action === 'seed' && hand?.kind === 'item' ? { seed_id: hand.id } : {}) });
+    send({ type: 'plot', x: tile.x, y: tile.y, action, item_id: hand.id,
+      ...(action === 'seed' ? { seed_id: hand.id } : {}) });
   }
 
   drawPlot(plot: Plot) {
@@ -506,7 +506,7 @@ class FarmScene extends Phaser.Scene {
     this.player.setDepth(this.player.y + 20);
     const target = this.targetTile();
     this.highlight.setPosition(target.x * TILE + TILE / 2, target.y * TILE + TILE / 2);
-    const action = plotActionFor(hotbar.selection);
+    const action = plotActionFor(hotbar.selection, hotbar.state);
     this.highlight.setFillStyle(action === 'hoe' ? 0xffefae : action === 'water' ? 0xa9e6e0 : 0xd8efa8, action ? 0.16 : 0.04);
     if (control && ((this.time.now - this.lastSent > 90 && this.moving) || wasMoving !== this.moving)) {
       send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: this.moving });

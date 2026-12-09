@@ -5,9 +5,12 @@ CAPACITY = 24
 STACK_LIMIT = 99
 GROWTH_SECONDS = 60
 ITEMS = {
-    "turnip_seed": {"name": "芜菁种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
+    "hoe": {"name": "锄头", "category": "tools", "description": "用于开垦土地。放入任意快捷格后，对准地块使用，不消耗数量。", "plotAction": "hoe", "hint": "点击地块或按空格开垦"},
+    "water": {"name": "浇水壶", "category": "tools", "description": "用于浇灌耕地。放入任意快捷格后，对准地块使用，不消耗数量。", "plotAction": "water", "hint": "点击地块或按空格浇水"},
+    "scythe": {"name": "镰刀", "category": "tools", "description": "用于收获成熟作物。放入任意快捷格后，对准成熟作物使用，不消耗数量。", "plotAction": "harvest", "hint": "点击成熟作物或按空格，用镰刀收获"},
+    "turnip_seed": {"name": "芜菁种子", "category": "seeds", "plotAction": "seed", "hint": "点击耕地播种 · 对准机器长按加工", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
     "turnip": {"name": "芜菁", "category": "crops", "description": "刚从田里收获的新鲜芜菁，先好好收进背包。"},
-    "wheat_seed": {"name": "小麦种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
+    "wheat_seed": {"name": "小麦种子", "category": "seeds", "plotAction": "seed", "hint": "点击耕地播种 · 对准机器长按加工", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
     "wheat": {"name": "小麦", "category": "crops", "description": "一束带穗小麦。放入脱粒机可得到小麦种子和麦秆，也可以留作食物材料。"},
     "flour": {"name": "面粉", "category": "materials", "description": "小麦种子磨成的细粉，在案板上可制成面团。"},
     "dough": {"name": "面团", "category": "materials", "description": "在案板上揉好的面团，放进烤炉可烤成面包。"},
@@ -16,6 +19,9 @@ ITEMS = {
     "wood": {"name": "木材", "category": "materials", "description": "结实的木材，留作今后的建造材料。"},
     "stone": {"name": "石头", "category": "materials", "description": "从农场收集的石料，留作今后的建造材料。"},
 }
+
+
+STARTER_TOOLS = ("hoe", "water", "scythe")
 
 
 class InventoryError(ValueError):
@@ -28,7 +34,7 @@ def starter_slots():
         {"itemId": "wheat_seed", "quantity": 6},
         {"itemId": "wood", "quantity": 24},
         {"itemId": "stone", "quantity": 16},
-    ] + [None] * (CAPACITY - 4)
+    ] + [{"itemId": item_id, "quantity": 1} for item_id in STARTER_TOOLS] + [None] * (CAPACITY - 7)
 
 
 def change_item(slots, item_id, delta):
@@ -88,3 +94,20 @@ def change_items(slots, changes):
     for item_id, delta in changes:
         result = change_item(result, item_id, delta)
     return result
+
+
+def grant_legacy_tools(slots):
+    """One-time grant planned atomically: a full backpack retains every existing item."""
+    missing = [item_id for item_id in STARTER_TOOLS if not any(slot and slot["itemId"] == item_id for slot in slots)]
+    try:
+        return change_items(slots, [(item_id, 1) for item_id in missing]), []
+    except InventoryError:
+        return slots, missing
+
+
+def require_plot_item(slots, item_id, action):
+    item = ITEMS.get(item_id)
+    if not item or item.get("plotAction") != action:
+        raise InventoryError("这个物品不能进行该地块操作")
+    if not any(slot and slot["itemId"] == item_id and slot["quantity"] > 0 for slot in slots):
+        raise InventoryError(f"背包中没有{item['name']}")
