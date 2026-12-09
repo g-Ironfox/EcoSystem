@@ -74,5 +74,9 @@
   "ripples": {
     "name": "水波",
     "group": "水景"
+  },
+  "thresher": {
+    "name": "脱粒机",
+    "group": "建筑"
   }
 }

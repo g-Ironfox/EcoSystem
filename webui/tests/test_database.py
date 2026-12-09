@@ -50,3 +50,29 @@ class DatabaseMigrationTests(unittest.TestCase):
             self.assertEqual((json.loads(stored["body"]), stored["revision"]), (saved_map, 9))
             connection.execute("DELETE FROM users WHERE user_id = 'legacy-user'")
             self.assertIsNone(connection.execute("SELECT * FROM user_inventories WHERE user_id = 'legacy-user'").fetchone())
+
+    def test_legacy_map_gets_one_machine_and_deleted_machine_stays_deleted(self):
+        database = PostgresTestDatabase()
+        self.addCleanup(database.cleanup)
+        def initialize():
+            result = subprocess.run([sys.executable, "-c", "import main; main.initialize_database()"], cwd=Path(__file__).resolve().parents[1], env=database.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        initialize()
+        legacy = {**DEFAULT_MAP, "objects": [obj for obj in DEFAULT_MAP["objects"] if obj["type"] != "thresher"]}
+        with database.connection() as connection:
+            connection.execute("UPDATE game_maps SET body = %s, revision = 7 WHERE map_id = 'main'", (json.dumps(legacy),))
+            connection.execute("DELETE FROM game_migrations WHERE name = 'starter-thresher-v1'")
+        initialize()
+        initialize()
+        with database.connection() as connection:
+            row = connection.execute("SELECT body, revision FROM game_maps WHERE map_id = 'main'").fetchone()
+            upgraded = json.loads(row["body"])
+            self.assertEqual(row["revision"], 8)
+            self.assertEqual(upgraded["objects"][:-1], legacy["objects"])
+            self.assertEqual(upgraded["terrain"], legacy["terrain"])
+            self.assertEqual(sum(obj["type"] == "thresher" for obj in upgraded["objects"]), 1)
+            connection.execute("UPDATE game_maps SET body = %s, revision = 9 WHERE map_id = 'main'", (json.dumps(legacy),))
+        initialize()
+        with database.connection() as connection:
+            row = connection.execute("SELECT body, revision FROM game_maps WHERE map_id = 'main'").fetchone()
+            self.assertEqual((json.loads(row["body"]), row["revision"]), (legacy, 9))

@@ -1,0 +1,147 @@
+"""Held timing, complete exchanges and replay/cancellation invariants."""
+import copy
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
+import main
+from inventory import CAPACITY, InventoryError, change_items, inventory_state, starter_slots
+from map_data import with_starter_thresher
+from machines import DURATION_MS, RECIPE, MachineError, advance_job, start_job
+
+MACHINE = {"id": "mill", "type": "thresher", "x": 10.5, "y": 8}
+DOCUMENT = {"objects": [MACHINE], "terrain": []}
+PLAYER = {"id": "farmer", "userId": "farmer", "x": 336, "y": 272, "moving": False}
+
+
+def quantity(slots, item):
+    return sum(slot["quantity"] for slot in slots if slot and slot["itemId"] == item)
+
+
+class MachineRulesTests(unittest.TestCase):
+    def test_only_continuous_server_time_completes_a_job(self):
+        job = start_job(DOCUMENT, PLAYER, "mill", "job", "socket", 100)
+        for step in range(1, 100):
+            self.assertFalse(advance_job(job, DOCUMENT, PLAYER, 100 + step / 10))
+        self.assertTrue(advance_job(job, DOCUMENT, PLAYER, 110))
+        self.assertEqual(job.elapsed_ms, DURATION_MS)
+
+    def test_timeout_movement_relocation_and_missing_machine_interrupt(self):
+        for document, player, now in [
+            (DOCUMENT, PLAYER, 101.001),
+            (DOCUMENT, {**PLAYER, "x": 337}, 100.2),
+            (DOCUMENT, {**PLAYER, "moving": True}, 100.2),
+            ({"objects": [{**MACHINE, "x": 11}]}, PLAYER, 100.2),
+            ({"objects": []}, PLAYER, 100.2),
+        ]:
+            with self.subTest(document=document, player=player, now=now):
+                job = start_job(DOCUMENT, PLAYER, "mill", "job", "socket", 100)
+                with self.assertRaises(MachineError):
+                    advance_job(job, document, player, now)
+        with self.assertRaises(MachineError):
+            start_job(DOCUMENT, {**PLAYER, "x": 100}, "mill", "job", "socket", 100)
+
+    def test_starter_machine_avoids_existing_building_footprints_and_duplicate_ids(self):
+        document = {"terrain": [], "objects": [{"id": "starter-thresher", "type": "cottage", "x": 10, "y": 8}]}
+        upgraded = with_starter_thresher(document)
+        self.assertEqual(len(document["objects"]), 1)
+        machine = upgraded["objects"][-1]
+        self.assertNotEqual(machine["id"], "starter-thresher")
+        self.assertFalse(8 <= machine["x"] - .5 < 12 and 4.25 <= machine["y"] - .5 < 8.25)
+        self.assertEqual(with_starter_thresher(upgraded), upgraded)
+
+    def test_exchange_is_atomic_including_second_output_capacity_failure(self):
+        full = [{"itemId": "wheat", "quantity": 1}] + [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY - 1)]
+        original = copy.deepcopy(full)
+        with self.assertRaises(InventoryError):
+            change_items(full, RECIPE)
+        self.assertEqual(full, original)
+        full[-1] = None
+        output = change_items(full, RECIPE)
+        self.assertEqual((quantity(output, "wheat"), quantity(output, "wheat_seed"), quantity(output, "straw")), (0, 2, 1))
+        self.assertEqual(quantity(full, "wheat"), 1)
+        self.assertEqual(len(starter_slots()), CAPACITY)
+
+
+class MachineActionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now = 100
+        self.slots = [{"itemId": "wheat", "quantity": 2}] + [None] * (CAPACITY - 1)
+        self.player = copy.deepcopy(PLAYER)
+        self.saved = 0
+        self.patches = [
+            patch.object(main, "rooms", {}),
+            patch.object(main, "load_map", return_value={"map": DOCUMENT}),
+            patch.object(main, "time", SimpleNamespace(monotonic=lambda: self.now)),
+            patch.object(main, "user_inventory", side_effect=self.inventory),
+            patch.object(main, "broadcast", new_callable=AsyncMock),
+            patch.object(main, "sync_inventory", new_callable=AsyncMock),
+        ]
+        for item in self.patches:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def inventory(self, user_id, *, changes, preview=False):
+        result = change_items(self.slots, changes)
+        if not preview:
+            self.slots = result
+            self.saved += 1
+        return inventory_state(result)
+
+    async def action(self, action, job_id="job", source="socket", read_only=False):
+        return await main.apply_action("test", self.player, {"type": "machine", "action": action, "machine_id": "mill", "job_id": job_id}, source, read_only=read_only)
+
+    async def finish(self):
+        for step in range(1, 21):
+            self.now = 100 + step / 2
+            result = await self.action("hold")
+        return result
+
+    async def test_no_early_reward_and_duplicate_completion_cannot_repeat_exchange(self):
+        self.assertEqual((await self.action("start"))["state"], "working")
+        self.assertEqual(self.saved, 0)
+        self.now = 100.2
+        self.assertEqual((await self.action("hold"))["state"], "working")
+        self.assertEqual(self.saved, 0)
+        result = await self.finish()
+        self.assertEqual(result["state"], "complete")
+        self.assertEqual(self.saved, 1)
+        self.assertEqual((quantity(self.slots, "wheat"), quantity(self.slots, "wheat_seed"), quantity(self.slots, "straw")), (1, 2, 1))
+        self.assertEqual((await self.action("hold"))["state"], "error")
+        self.assertEqual(self.saved, 1)
+
+    async def test_release_timeout_and_read_only_never_consume(self):
+        await self.action("start")
+        self.assertEqual((await self.action("cancel"))["state"], "cancelled")
+        self.assertEqual((await self.action("hold"))["state"], "error")
+        await self.action("start", job_id="new")
+        self.now += 1.001
+        self.assertEqual((await self.action("hold", job_id="new"))["state"], "error")
+        with self.assertRaises(HTTPException) as error:
+            await self.action("start", read_only=True)
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(self.saved, 0)
+
+    async def test_stale_cancel_does_not_cancel_current_job(self):
+        await self.action("start")
+        await self.action("start", job_id="new")
+        await self.action("cancel")
+        self.assertEqual(main.get_room("test")["machine_jobs"]["farmer"].job_id, "new")
+        await self.action("cancel", job_id="new", source="other-socket")
+        self.assertEqual(main.get_room("test")["machine_jobs"]["farmer"].job_id, "new")
+
+    async def test_capacity_failure_at_completion_preserves_input(self):
+        await self.action("start")
+        self.slots = [{"itemId": "wheat", "quantity": 1}] + [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY - 1)]
+        original = copy.deepcopy(self.slots)
+        self.assertEqual((await self.finish())["state"], "error")
+        self.assertEqual(self.saved, 0)
+        self.assertEqual(self.slots, original)
+
+    async def test_move_cancels_before_any_further_holds(self):
+        await self.action("start")
+        await main.apply_action("test", self.player, {"type": "move", "x": 337, "y": 272, "moving": True}, "socket")
+        self.assertNotIn("farmer", main.get_room("test")["machine_jobs"])
+        self.assertEqual((await self.action("hold"))["state"], "error")
+        self.assertEqual(self.saved, 0)

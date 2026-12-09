@@ -1,4 +1,6 @@
 """Validated static map format shared by the editor, storage and game clients."""
+from copy import deepcopy
+import math
 from pathlib import Path
 from typing import Literal
 import json
@@ -59,3 +61,33 @@ class MapSave(MapModel):
 
 
 DEFAULT_MAP = MapDocument.model_validate_json((ASSET_DIR / "default-map.json").read_text(encoding="utf-8")).model_dump()
+
+
+def with_starter_thresher(document):
+    """Add the prototype once while preserving saved map contents and prop footprints."""
+    if any(obj["type"] == "thresher" for obj in document["objects"]) or len(document["objects"]) >= 1500:
+        return document
+    assemblies = json.loads((ASSET_DIR / "assemblies.json").read_text(encoding="utf-8"))
+    occupied = set()
+    for obj in document["objects"]:
+        assembly = assemblies.get(obj["type"])
+        width, height = (assembly["width"], assembly["height"]) if assembly else (32, 32)
+        offset_y = height - 8 if assembly else height / 2 if obj["type"] in {"lily", "ripples"} else height
+        left, top = obj["x"] - width / 64, obj["y"] - offset_y / 32
+        occupied.update((x, y) for x in range(math.floor(left), math.ceil(left + width / 32))
+                        for y in range(math.floor(top), math.ceil(top + height / 32)))
+    terrain = {(cell["x"], cell["y"]) for cell in document["terrain"]}
+    candidates = sorted(((x, y) for y in range(1, 46) for x in range(1, 71)), key=lambda cell: (cell[0] - 10) ** 2 + (cell[1] - 7) ** 2)
+    location = next((cell for cell in candidates if cell not in occupied and cell not in terrain), None)
+    if location is None:
+        return document
+    result = deepcopy(document)
+    ids = {obj["id"] for obj in result["objects"]}
+    machine_id = "starter-thresher"
+    suffix = 1
+    while machine_id in ids:
+        machine_id = f"starter-thresher-{suffix}"
+        suffix += 1
+    x, y = location
+    result["objects"].append({"id": machine_id, "type": "thresher", "x": x + .5, "y": y + 1})
+    return result

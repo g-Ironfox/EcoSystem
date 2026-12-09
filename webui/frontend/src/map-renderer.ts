@@ -82,7 +82,7 @@ export class MapRenderer {
         actor = this.scene.add.container(obj.x * TILE, obj.y * TILE);
         for (const tile of data.tiles) actor.add(this.scene.add.image(tile.x - data.width / 2, tile.y - data.height + 8, 'farm', tile.name).setOrigin(0));
       } else {
-        actor = this.scene.add.image(obj.x * TILE, obj.y * TILE, 'farm', obj.type).setOrigin(.5, water ? .5 : 1);
+        actor = this.scene.add.image(obj.x * TILE, obj.y * TILE, obj.type === 'thresher' ? 'thresher' : 'farm', obj.type === 'thresher' ? undefined : obj.type).setOrigin(.5, water ? .5 : 1);
       }
       actor.setDepth(depth).setData({ mapX: obj.x, mapY: obj.y });
       this.objects.set(obj.id, { type: obj.type, actor });

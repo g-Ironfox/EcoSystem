@@ -1,0 +1,13 @@
+{
+  "durationMs": 10000,
+  "heartbeatMs": 200,
+  "holdTimeoutMs": 1000,
+  "rangePixels": 64,
+  "input": {
+    "wheat": 1
+  },
+  "output": {
+    "wheat_seed": 2,
+    "straw": 1
+  }
+}

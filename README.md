@@ -153,3 +153,11 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml exec webui python
 游戏采用原创 32×32 田园像素资源。图鉴：`/art/index.html`；完整素材包：`/art/little-acre-32px.zip`。513 个素材帧，包括 12 位 NPC、地形自动拼接、四配色四方向玩家农夫、作物、物件和 UI 图标。较大的木屋与树木使用 32×32 小块拼装。像素采样工具：`/tools/pixel-grid-tool.html`，支持网格对齐、面积平均与量化主色采样、误差可视化及结果导出。
 
 绘制源文件：`webui/art/generate_assets.py`；说明：`webui/art/README.md`。安装 Pillow 后，在项目根目录运行 `python webui/art/generate_assets.py` 可重新生成图集、单张透明 PNG、预览和素材包。Pillow 只用于制作素材，不是游戏服务运行依赖。
+
+## 小麦脱粒机
+
+出生点附近有一台脱粒机，地图编辑器的「建筑」分类也可放置、移动或删除它。已有地图只在首次升级时补入一台，不会在删除后重新出现。
+
+带上小麦，靠近机器后**按住空格或长按机器 10 秒**。进度条满格、服务端确认后，一次消耗小麦 ×1，产出小麦种子 ×2、麦秆 ×1，并自动放入背包。松开、移动、打开背包或切走窗口会中断，重新交互从零开始；中断不会消耗小麦。小麦不足或背包装不下全部产物时不会扣除材料。观察模式不能操作机器。
+
+配方与时间配置在 `webui/frontend/src/assets/thresher-rules.json`。独立机器与麦秆像素素材由 `python webui/art/generate_thresher.py` 生成。麦秆当前可收集，后续制作用途尚未接入。

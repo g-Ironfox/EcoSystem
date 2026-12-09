@@ -21,9 +21,11 @@ from psycopg import sql
 
 from database import db_session, execute
 from positions import PositionWriter
-from map_data import DEFAULT_MAP, MapSave
+from map_data import DEFAULT_MAP, MapSave, with_starter_thresher
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
-from inventory import GROWTH_SECONDS, InventoryError, change_item, inventory_state, sort_slots, starter_slots
+from inventory import GROWTH_SECONDS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots
+
+from machines import MachineError, RECIPE, advance_job, job_event, start_job
 
 LOG = logging.getLogger(__name__)
 
@@ -99,6 +101,15 @@ def initialize_database() -> None:
         execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
                 ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
+        execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
+        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("starter-thresher-v1",)).fetchone()
+        if migration:
+            row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
+            document = json.loads(row["body"])
+            upgraded = with_starter_thresher(document)
+            if upgraded != document:
+                execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s", (json.dumps(upgraded, ensure_ascii=False), utc_now(), "main"))
+
 
 @app.on_event("startup")
 async def startup() -> None:
@@ -129,15 +140,16 @@ def ensure_user(user_id: str) -> dict[str, Any]:
         return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
-def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False) -> dict[str, Any]:
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False) -> dict[str, Any]:
     with db_session() as connection:
         # Serialize read/modify/write across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
                 (user_id, json.dumps(starter_slots()), utc_now()))
         row = execute(connection, "SELECT body FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
         slots = json.loads(row["body"])
-        if item_id is not None or sort:
-            slots = sort_slots(slots) if sort else change_item(slots, item_id, delta)
+        if item_id is not None or sort or changes is not None:
+            slots = change_items(slots, changes) if changes is not None else sort_slots(slots) if sort else change_item(slots, item_id, delta)
+        if not preview and (item_id is not None or sort or changes is not None):
             execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s WHERE user_id = %s",
                     (json.dumps(slots), utc_now(), user_id))
     return inventory_state(slots)
@@ -172,7 +184,7 @@ class UserUpdate(BaseModel):
 
 
 def get_room(room_id: str) -> dict[str, Any]:
-    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "observer_sockets": {}, "plots": {}, "sockets": set(), "api_players": set()})
+    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "observer_sockets": {}, "plots": {}, "sockets": set(), "api_players": set(), "machine_jobs": {}})
 
 
 def public_state(room_id: str) -> dict[str, Any]:
@@ -196,6 +208,7 @@ async def disconnect_user(user_id: str, reason: str) -> None:
     # Revoke every connection before yielding; persistence must not delay revocation.
     for room_id, room in tuple(rooms.items()):
         room["api_players"].discard(user_id)
+        room["machine_jobs"].pop(user_id, None)
         removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
         removed_sockets.update(removed)
         room["sockets"].difference_update(removed)
@@ -399,13 +412,15 @@ class ProfileUpdate(BaseModel):
 
 class GameAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["move", "plot", "inventory", "reset", "leave"]
+    type: Literal["move", "plot", "machine", "inventory", "reset", "leave"]
     x: float | None = None
     y: float | None = None
     facing: str | None = None
     moving: bool = False
     action: str | None = None
     seed_id: str | None = None
+    machine_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    job_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
 
 def request_user(request: Request) -> dict[str, Any]:
@@ -482,14 +497,59 @@ def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
     return player
 
 
+async def apply_machine_action(room_id, player, message, source):
+    room = get_room(room_id)
+    jobs = room["machine_jobs"]
+    user_id = player["userId"]
+    job = jobs.get(user_id)
+    job_id, machine_id = message.get("job_id"), message.get("machine_id")
+    action = message.get("action")
+    try:
+        if not job_id or not machine_id or action not in {"start", "hold", "cancel"}:
+            raise MachineError("无效的脱粒机操作")
+        if action == "start":
+            if job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
+                candidate = start_job(load_map()["map"], player, machine_id, job_id, source, time.monotonic())
+                user_inventory(user_id, changes=RECIPE, preview=True)
+                jobs[user_id] = job = candidate
+        elif job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
+            raise MachineError("这次操作已结束，请重新按住交互")
+        if action == "cancel":
+            jobs.pop(user_id, None)
+            event = job_event(job, "cancelled")
+        elif action == "hold" and advance_job(job, load_map()["map"], player, time.monotonic()):
+            inventory = user_inventory(user_id, changes=RECIPE)
+            # Remove before broadcasting: duplicate completion requests cannot grant twice.
+            jobs.pop(user_id, None)
+            event = job_event(job, "complete", "脱粒完成：小麦种子 ×2、麦秆 ×1 已放入背包")
+            await broadcast(room_id, event)
+            await sync_inventory(user_id)
+            return {**event, "inventory": inventory}
+        else:
+            event = job_event(job)
+    except (MachineError, InventoryError) as error:
+        if job is not None and (job.job_id, job.source) == (job_id, source):
+            jobs.pop(user_id, None)
+        event = {"type": "machine", "actorId": player["id"], "machineId": machine_id,
+                 "jobId": job_id, "state": "error", "message": str(error)}
+    await broadcast(room_id, event)
+    return event
+
+
 async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None, *, read_only: bool = False) -> dict[str, Any]:
     if read_only:
         raise HTTPException(403, "Observer is read-only")
     room = get_room(room_id)
     kind = message["type"]
+    if kind == "machine":
+        return await apply_machine_action(room_id, player, message, source)
     if kind == "move":
         if not move_player(player, message):
             raise HTTPException(400, "Invalid movement")
+        job = room["machine_jobs"].get(player["userId"])
+        if job and (player["moving"] or (player["x"], player["y"]) != (job.x, job.y)):
+            room["machine_jobs"].pop(player["userId"], None)
+            await broadcast(room_id, job_event(job, "cancelled", "已中断脱粒，小麦没有消耗"))
         position_writer.queue(room_id, player)
         await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
         return {"player": player}
@@ -504,6 +564,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         await broadcast(room_id, public_state(room_id))
         return {"plots": {}}
     if kind == "leave":
+        room["machine_jobs"].pop(player["userId"], None)
         await save_position(room_id, player)
         room["api_players"].discard(player["id"])
         if not room["player_sockets"].get(player["id"]):
@@ -524,7 +585,11 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         action = message.get("action")
         if not isinstance(action, str) or action not in ACTIONS:
             raise HTTPException(400, "Unknown plot action")
-        terrain = terrain_at(load_map()["map"], x, y)
+        document = load_map()["map"]
+        if any(obj["type"] == "thresher" and obj["x"] - .5 <= x + .5 < obj["x"] + .5
+               and obj["y"] - 1 <= y + .5 < obj["y"] for obj in document["objects"]):
+            raise HTTPException(409, "脱粒机占用了这块土地，请靠近后按住空格操作")
+        terrain = terrain_at(document, x, y)
         try:
             transition = interact(terrain, room["plots"].get(key, {"x": x, "y": y}), action,
                                   now_ms=int(time.time() * 1000), growth_ms=GROWTH_SECONDS * 1000,
@@ -623,6 +688,9 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             if not observers:
                 room["observer_sockets"].pop(user_id, None)
         else:
+            job = room["machine_jobs"].get(user_id)
+            if job and job.source == connection_id:
+                room["machine_jobs"].pop(user_id, None)
             connections = room["player_sockets"].get(user_id, set())
             was_controller = socket in connections
             connections.discard(socket)

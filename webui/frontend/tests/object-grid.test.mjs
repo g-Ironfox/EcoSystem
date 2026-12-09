@@ -9,12 +9,14 @@ const result = ts.transpileModule(geometrySource, { compilerOptions: { target: t
 const grid = await import(`data:text/javascript;base64,${Buffer.from(result.outputText).toString('base64')}`);
 const catalog = JSON.parse(await readFile(new URL('../src/assets/map-catalog.json', import.meta.url)));
 const atlas = JSON.parse(await readFile(new URL('../src/assets/farm-atlas.json', import.meta.url)));
+const thresherPng = await readFile(new URL('../src/assets/thresher.png', import.meta.url));
+const standalone = { thresher: { width: thresherPng.readUInt32BE(16), height: thresherPng.readUInt32BE(20) } };
 const assemblies = JSON.parse(await readFile(new URL('../src/assets/assemblies.json', import.meta.url)));
 
 test('every palette item uses its real visual size and lands exactly on grid lines', () => {
   for (const kind of Object.keys(catalog)) {
     const geometry = grid.objectGeometry(kind);
-    const size = assemblies[kind] ?? { width: atlas.frames[kind].sourceSize.w, height: atlas.frames[kind].sourceSize.h };
+    const size = assemblies[kind] ?? standalone[kind] ?? { width: atlas.frames[kind].sourceSize.w, height: atlas.frames[kind].sourceSize.h };
     assert.equal(geometry.width, size.width, kind);
     assert.equal(geometry.height, size.height, kind);
     for (const [x, y] of [[1, 1], [23, 17], [50, 30]]) {

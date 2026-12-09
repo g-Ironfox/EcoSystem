@@ -8,7 +8,8 @@ ITEMS = {
     "turnip_seed": {"name": "芜菁种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
     "turnip": {"name": "芜菁", "category": "crops", "description": "刚从田里收获的新鲜芜菁，先好好收进背包。"},
     "wheat_seed": {"name": "小麦种子", "category": "seeds", "description": "播种在开垦后的土地上，浇水后 60 秒成熟。"},
-    "wheat": {"name": "小麦", "category": "crops", "description": "金黄饱满的小麦，可以留作今后的食物材料。"},
+    "wheat": {"name": "小麦", "category": "crops", "description": "一束带穗小麦。放入脱粒机可得到小麦种子和麦秆，也可以留作食物材料。"},
+    "straw": {"name": "麦秆", "category": "materials", "description": "小麦脱粒后留下的干燥茎秆，先收好，留作今后的农场材料。"},
     "wood": {"name": "木材", "category": "materials", "description": "结实的木材，留作今后的建造材料。"},
     "stone": {"name": "石头", "category": "materials", "description": "从农场收集的石料，留作今后的建造材料。"},
 }
@@ -24,7 +25,7 @@ def starter_slots():
         {"itemId": "wheat_seed", "quantity": 6},
         {"itemId": "wood", "quantity": 24},
         {"itemId": "stone", "quantity": 16},
-    ] + [None] * (CAPACITY - 3)
+    ] + [None] * (CAPACITY - 4)
 
 
 def change_item(slots, item_id, delta):
@@ -76,3 +77,11 @@ def sort_slots(slots):
 
 def inventory_state(slots):
     return {"capacity": CAPACITY, "stackLimit": STACK_LIMIT, "slots": slots, "items": ITEMS}
+
+
+def change_items(slots, changes):
+    """Plan an entire exchange on copies; a failed output never consumes input."""
+    result = slots
+    for item_id, delta in changes:
+        result = change_item(result, item_id, delta)
+    return result

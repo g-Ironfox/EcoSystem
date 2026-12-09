@@ -3,8 +3,10 @@ import './style.css';
 import farmAtlasUrl from './assets/farm-atlas.png';
 import farmAtlasDataUrl from './assets/farm-atlas.json?url';
 import { MapRenderer } from './map-renderer';
-import { DEFAULT_MAP, type MapDocument } from './map-model';
+import { DEFAULT_MAP, type MapDocument, type MapObject } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
+import thresherUrl from './assets/thresher.png';
+import { MachineInteraction, MachinePanel, nearestThresher, thresherAtPoint, type MachineEvent, type HoldSource } from './machine-interaction';
 import { InventoryUI, SeedSelection } from './inventory';
 import turnipSeedIcon from './assets/icon-seed.png';
 import wheatSeedIcon from './assets/icon-wheat-seed.png';
@@ -111,8 +113,13 @@ function connect() {
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
     if (data.inventory) inventoryUI.update(data.inventory);
+    if (data.type === 'machine') {
+      if (data.actorId === playerId) sceneRef?.receiveMachine(data);
+      return;
+    }
     if (data.type === 'action_result') { notify(data.message); return; }
     if (data.type === 'error') {
+      sceneRef?.cancelMachine();
       reconnectAllowed = false;
       const messages: Record<string, string> = {
         'User disabled': '此用户已停用，请联系管理员',
@@ -183,6 +190,7 @@ function connect() {
     }
   });
   socket.addEventListener('close', (event) => {
+    sceneRef?.cancelMachine();
     sessionReady = false;
     document.querySelector('.connection')?.classList.remove('online');
     if (event.code === 1008) reconnectAllowed = false;
@@ -212,11 +220,15 @@ class FarmScene extends Phaser.Scene {
   private externallyMoving = false;
   private tick = 0;
   private mapRenderer!: MapRenderer;
+  private machineInteraction?: MachineInteraction;
+  private machinePanel?: MachinePanel;
+  private machineLabels = new Map<string, Phaser.GameObjects.Text>();
 
   constructor() { super('farm'); }
 
   preload() {
     this.load.atlas('farm', farmAtlasUrl, farmAtlasDataUrl);
+    this.load.image('thresher', thresherUrl);
     this.load.spritesheet('wood-wall', woodWallUrl, { frameWidth: 32, frameHeight: 48 });
   }
 
@@ -226,19 +238,46 @@ class FarmScene extends Phaser.Scene {
     this.mapRenderer = new MapRenderer(this, currentMap);
     this.setMap(currentMap);
     this.cursors = this.input.keyboard!.createCursorKeys();
+    this.machineInteraction = new MachineInteraction(send, notify);
+    this.machinePanel = new MachinePanel(document.querySelector<HTMLElement>('#machine-panel')!);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.removeCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.input.keyboard!.on('keydown-SPACE', (event: KeyboardEvent) => {
-      if (observerMode) return;
+      if (observerMode || event.repeat) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.tool')) return;
-      if (!inventoryUI.isOpen) { event.preventDefault(); this.useTool(); }
+      if (!inventoryUI.isOpen) {
+        event.preventDefault();
+        const machine = nearestThresher(currentMap, this.player.x, this.player.y);
+        if (machine) this.beginMachine(machine, 'keyboard');
+        else this.useTool();
+      }
     });
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (observerMode) return;
+      if (inventoryUI.isOpen || pointer.button !== 0) return;
+      const machine = thresherAtPoint(currentMap, pointer.worldX, pointer.worldY);
+      if (machine) { this.beginMachine(machine, 'pointer'); return; }
       const tile = this.tileAt(pointer.worldX, pointer.worldY);
       this.faceTile(tile.x, tile.y);
       this.useTool(tile);
+    });
+    this.input.keyboard!.on('keyup-SPACE', () => this.machineInteraction?.cancel('keyboard'));
+    this.input.on('pointerup', () => this.machineInteraction?.cancel('pointer'));
+    this.input.on('pointerupoutside', () => this.machineInteraction?.cancel('pointer'));
+    const cancel = () => this.cancelMachine();
+    const cancelPointer = () => this.machineInteraction?.cancel('pointer');
+    const onVisibility = () => { if (document.hidden) cancel(); };
+    window.addEventListener('blur', cancel);
+    window.addEventListener('pointerup', cancelPointer);
+    window.addEventListener('pointercancel', cancelPointer);
+    document.addEventListener('visibilitychange', onVisibility);
+    this.events.once('shutdown', () => {
+      cancel();
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pointerup', cancelPointer);
+      window.removeEventListener('pointercancel', cancelPointer);
+      document.removeEventListener('visibilitychange', onVisibility);
     });
     this.highlight = this.add.rectangle(0, 0, TILE - 4, TILE - 4, 0xfff5b5, 0.17)
       .setStrokeStyle(2, 0xfff1a3, 0.95).setDepth(7);
@@ -281,6 +320,20 @@ class FarmScene extends Phaser.Scene {
 
   setMap(map: MapDocument) {
     this.mapRenderer?.sync(mapWithPlots(map, plots));
+    const machine = this.machineInteraction?.job?.machine;
+    if (machine && !map.objects.some(obj => obj.id === machine.id && obj.type === 'thresher' && obj.x === machine.x && obj.y === machine.y)) this.cancelMachine();
+    const machines = map.objects.filter(obj => obj.type === 'thresher');
+    for (const [id, label] of this.machineLabels) {
+      if (!machines.some(obj => obj.id === id)) { label.destroy(); this.machineLabels.delete(id); }
+    }
+    for (const obj of machines) {
+      let label = this.machineLabels.get(obj.id);
+      if (!label) {
+        label = this.add.text(0, 0, '脱粒机', { fontFamily: 'Arial, sans-serif', fontSize: '9px', color: '#fff0bf', stroke: '#514536', strokeThickness: 3 }).setOrigin(.5).setDepth(10000);
+        this.machineLabels.set(obj.id, label);
+      }
+      label.setPosition(obj.x * TILE, obj.y * TILE - 39);
+    }
     for (const plot of plots.values()) this.drawPlot(plot);
     document.querySelector('.panel-heading h1')!.textContent = map.name;
   }
@@ -316,6 +369,33 @@ class FarmScene extends Phaser.Scene {
     this.facing = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
   }
 
+  receiveMachine(event: MachineEvent) {
+    this.machineInteraction?.receive(event, performance.now());
+  }
+
+  cancelMachine() {
+    this.machineInteraction?.cancel();
+  }
+
+  private beginMachine(machine: MapObject, source: HoldSource) {
+    if (!canControl() || inventoryUI.isOpen) return;
+    const nearest = nearestThresher({ ...currentMap, objects: [machine] }, this.player.x, this.player.y);
+    if (!nearest) { notify('请靠近脱粒机，再按住空格或长按机器'); return; }
+    if (this.moving) { notify('停下脚步后再操作脱粒机'); return; }
+    // Flush the last local position before the server checks reach and stationary state.
+    send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: false });
+    this.machineInteraction?.start(machine, source, performance.now());
+  }
+
+  private updateMachine(control: boolean) {
+    const interaction = this.machineInteraction;
+    if (!interaction) return;
+    if (!control || this.moving || inventoryUI.isOpen || document.hidden) interaction.cancel();
+    interaction.tick(performance.now());
+    const nearest = nearestThresher(currentMap, this.player.x, this.player.y);
+    this.machinePanel?.render(nearest, interaction, performance.now(), control && !inventoryUI.isOpen);
+  }
+
   private useTool(target = this.targetTile()) {
     if (observerMode || inventoryUI.isOpen) return;
     if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
@@ -325,6 +405,7 @@ class FarmScene extends Phaser.Scene {
       notify('木墙边界不能开垦，请在墙内耕种');
       return;
     }
+    if (thresherAtPoint(currentMap, tile.x * TILE + TILE / 2, tile.y * TILE + TILE / 2)) { notify('请靠近脱粒机，按住空格或长按机器操作'); return; }
     const error = interactionError(currentMap, plots, tile.x, tile.y, activeTool, Date.now() + serverOffset);
     if (error) { notify(error); return; }
     send({ type: 'plot', x: tile.x, y: tile.y, action: activeTool,
@@ -381,7 +462,7 @@ class FarmScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number) {
-    if (!sessionReady || !reconnectAllowed || socket?.readyState !== WebSocket.OPEN) return;
+    if (!sessionReady || !reconnectAllowed || socket?.readyState !== WebSocket.OPEN) { this.updateMachine(false); return; }
     const control = canControl();
     if (observerMode) {
       const observed = this.observedMotion.sample(performance.now());
@@ -408,6 +489,7 @@ class FarmScene extends Phaser.Scene {
       this.player.x = Phaser.Math.Clamp(this.player.x + dx * speed, MOVEMENT_MARGIN, COLS * TILE - MOVEMENT_MARGIN);
       this.player.y = Phaser.Math.Clamp(this.player.y + dy * speed, MOVEMENT_MARGIN, ROWS * TILE - MOVEMENT_MARGIN);
     }
+    this.updateMachine(control);
     const walkFrame = (moving: boolean) => moving ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
     this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(this.moving || this.externallyMoving)));
     for (const [id, actor] of this.actors) {

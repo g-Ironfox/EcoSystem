@@ -10,6 +10,8 @@ const plotRules = await readFile(new URL('../src/assets/plot-rules.json', import
 const plotSource = (await readFile(new URL('../src/plot-model.ts', import.meta.url), 'utf8'))
   .replace("import rules from './assets/plot-rules.json';", `const rules = ${plotRules};`);
 const plotModel = await import('data:text/javascript;base64,' + Buffer.from(compile(plotSource)).toString('base64'));
+const machineSource = (await readFile(new URL('../src/machine-interaction.ts', import.meta.url), 'utf8')).replace("import rules from './assets/thresher-rules.json';", `const rules = ${await readFile(new URL('../src/assets/thresher-rules.json', import.meta.url), 'utf8')};`);
+const machineModel = await import('data:text/javascript;base64,' + Buffer.from(compile(machineSource)).toString('base64'));
 const source = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8');
 const mainJs = compile(source.replace(/^import .*;$/gm, ''));
 
@@ -35,12 +37,13 @@ function client(mode = 'observer') {
     close() { this.readyState = 3; this.handlers.get('close')?.({ code: 1000 }); }
   }
   class Inventory { isOpen = false; update() {} setReadOnly() {} }
+  class SeedSelection { selected = 'turnip_seed'; subscribe() {} }
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError',
+  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestThresher', 'thresherAtPoint', 'SeedSelection', 'turnipSeedIcon', 'wheatSeedIcon',
     mainJs + '\nreturn { FarmScene, send, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
-    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError);
+    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestThresher, machineModel.thresherAtPoint, SeedSelection, '', '');
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
   scene.player = { x: 256, y: 192, setPosition(x, y) { this.x = x; this.y = y; },

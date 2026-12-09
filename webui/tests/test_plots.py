@@ -118,7 +118,7 @@ class PlotCommitTests(unittest.IsolatedAsyncioTestCase):
             ("harvest", {"x": 2, "y": 3, "tilled": True, "watered": True, "seed": "turnip", "maturesAt": 1}),
         ):
             with self.subTest(action=action), patch.object(main, "rooms", {}), \
-                 patch.object(main, "load_map", return_value={"map": {"terrain": []}}), \
+                 patch.object(main, "load_map", return_value={"map": {"terrain": [], "objects": []}}), \
                  patch.object(main, "user_inventory", side_effect=InventoryError("背包操作失败")), \
                  patch.object(main, "broadcast", new_callable=AsyncMock) as broadcast:
                 room = main.get_room("test")
@@ -132,7 +132,7 @@ class PlotCommitTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_concurrent_harvests_grant_one_reward(self):
         import asyncio
         with patch.object(main, "rooms", {}), \
-             patch.object(main, "load_map", return_value={"map": {"terrain": []}}), \
+             patch.object(main, "load_map", return_value={"map": {"terrain": [], "objects": []}}), \
              patch.object(main, "user_inventory", return_value={}) as inventory, \
              patch.object(main, "broadcast", new_callable=AsyncMock), \
              patch.object(main, "sync_inventory", new_callable=AsyncMock):

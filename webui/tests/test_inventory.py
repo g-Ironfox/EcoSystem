@@ -74,7 +74,7 @@ class InventoryIntegrationTests(unittest.TestCase):
         env = cls.database.env
         # Only the isolated test process grows crops faster; production stays 60s.
         cls.server = subprocess.Popen(
-            [sys.executable, "-c", f"import main, uvicorn; main.GROWTH_SECONDS = 1; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
+            [sys.executable, "-c", f"import main, machines, uvicorn; main.GROWTH_SECONDS = 1; machines.DURATION_MS = 1000; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
             cwd=Path(__file__).resolve().parents[1], env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -121,6 +121,39 @@ class InventoryIntegrationTests(unittest.TestCase):
     def replace_slots(self, slots):
         with self.database.connection() as connection:
             connection.execute("UPDATE user_inventories SET body = %s WHERE user_id = %s", (json.dumps(slots), self.user))
+
+    def test_thresher_hold_cancel_complete_and_persist(self):
+        ws, welcome = self.open_player()
+        machine = next(obj for obj in welcome["map"]["objects"] if obj["type"] == "thresher")
+        slots = [{"itemId": "wheat", "quantity": 2}] + [None] * (CAPACITY - 1)
+        with ws:
+            self.replace_slots(slots)
+            ws.send(json.dumps({"type": "move", "x": machine["x"] * 32, "y": machine["y"] * 32 + 16, "moving": False}))
+            self.receive(ws, "player")
+            def machine_action(action, job="batch"):
+                ws.send(json.dumps({"type": "machine", "action": action, "machine_id": machine["id"], "job_id": job}))
+                return self.receive(ws, "machine")
+            self.assertEqual(machine_action("start")["state"], "working")
+            self.assertEqual(machine_action("hold")["state"], "working")
+            self.assertEqual(machine_action("cancel")["state"], "cancelled")
+            self.assertEqual(machine_action("hold")["state"], "error")
+            with self.database.connection() as connection:
+                row = connection.execute("SELECT body FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
+                self.assertEqual(json.loads(row["body"]), slots)
+            self.assertEqual(machine_action("start", "next")["state"], "working")
+            result = None
+            for _ in range(15):
+                time.sleep(.1)
+                result = machine_action("hold", "next")
+                if result["state"] == "complete":
+                    break
+            self.assertEqual(result["state"], "complete")
+            inventory = self.receive(ws, "inventory")["inventory"]
+            self.assertEqual((count(inventory["slots"], "wheat"), count(inventory["slots"], "wheat_seed"), count(inventory["slots"], "straw")), (1, 2, 1))
+            self.assertEqual(machine_action("hold", "next")["state"], "error")
+        with self.database.connection() as connection:
+            row = connection.execute("SELECT body FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
+            self.assertEqual(json.loads(row["body"]), inventory["slots"])
 
     def test_starter_inventory_persistence_restart_isolation_and_delete(self):
         ws, welcome = self.open_player()
