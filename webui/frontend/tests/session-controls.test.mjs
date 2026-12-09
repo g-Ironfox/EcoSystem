@@ -12,6 +12,7 @@ const plotSource = (await readFile(new URL('../src/plot-model.ts', import.meta.u
 const plotModel = await import('data:text/javascript;base64,' + Buffer.from(compile(plotSource)).toString('base64'));
 const machineSource = (await readFile(new URL('../src/machine-interaction.ts', import.meta.url), 'utf8')).replace("import rules from './assets/thresher-rules.json';", `const rules = ${await readFile(new URL('../src/assets/thresher-rules.json', import.meta.url), 'utf8')};`);
 const machineModel = await import('data:text/javascript;base64,' + Buffer.from(compile(machineSource)).toString('base64'));
+const handModel = await import('data:text/javascript;base64,' + Buffer.from(compile(await readFile(new URL('../src/hotbar-model.ts', import.meta.url), 'utf8'))).toString('base64'));
 const source = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8');
 const mainJs = compile(source.replace(/^import .*;$/gm, ''));
 
@@ -37,13 +38,20 @@ function client(mode = 'observer') {
     close() { this.readyState = 3; this.handlers.get('close')?.({ code: 1000 }); }
   }
   class Inventory { isOpen = false; update() {} setReadOnly() {} }
-  class SeedSelection { selected = 'turnip_seed'; subscribe() {} }
+  class Hotbar {
+    model = new handModel.HotbarModel();
+    state;
+    get selection() { return this.model.selection; }
+    setReadOnly() {} setUser() {}
+    update(state) { this.state = state; }
+    select(index) { this.model.select(index); }
+  }
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'SeedSelection', 'turnipSeedIcon', 'wheatSeedIcon', 'isMachineType', 'machineDefinitions',
-    mainJs + '\nreturn { FarmScene, send, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
-    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, SeedSelection, '', '', machineModel.isMachineType, machineModel.machineDefinitions);
+  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
+    mainJs + '\nreturn { FarmScene, send, hotbar, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
+    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, Hotbar, handModel.plotActionFor, handModel.machineInputError, handModel.itemQuantity, machineModel.isMachineType, machineModel.machineDefinitions);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
   scene.player = { x: 256, y: 192, setPosition(x, y) { this.x = x; this.y = y; },
@@ -161,3 +169,73 @@ for (const type of Object.keys(machineModel.machineDefinitions)) {
     assert.ok(c.socket.sent.some(message => message.type === 'machine' && message.action === 'cancel'));
   });
 }
+
+
+test('selected seed type drives plot messages and exhausted seeds cannot send', () => {
+  const c = client('player');
+  c.welcome('player');
+  c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }], objects: [] });
+  c.hotbar.update({ slots: [{ itemId: 'wheat_seed', quantity: 2 }], items: {} });
+  c.hotbar.select(4);
+  c.scene.useTool({ x: 20, y: 20 });
+  assert.deepEqual(c.socket.sent, [{ type: 'plot', action: 'seed', x: 20, y: 20, seed_id: 'wheat_seed' }]);
+  c.hotbar.update({ slots: [], items: {} });
+  c.scene.useTool({ x: 20, y: 20 });
+  assert.equal(c.socket.sent.length, 1);
+});
+
+test('materials and empty slots never fall back to hoeing a plot', () => {
+  const c = client('player');
+  c.welcome('player');
+  c.setMap({ terrain: [], objects: [] });
+  for (const index of [5, 6]) {
+    c.hotbar.select(index);
+    c.scene.useTool({ x: 20, y: 20 });
+  }
+  assert.equal(c.socket.sent.length, 0);
+});
+
+test('machine input requires the held material and checks the full recipe count', () => {
+  const c = client('player');
+  c.welcome('player');
+  const machine = { id: 'mill', type: 'stone-mill', x: 8, y: 6 };
+  c.setMap({ terrain: [], objects: [machine] });
+  const interaction = new machineModel.MachineInteraction(c.send, () => {});
+  c.scene.machineInteraction = interaction;
+  c.hotbar.update({ slots: [{ itemId: 'wheat_seed', quantity: 2 }], items: { wheat_seed: { name: '小麦种子' } } });
+  c.scene.beginMachine(machine, 'keyboard');
+  assert.equal(c.socket.sent.length, 0, 'a tool cannot implicitly take items from the backpack');
+  c.hotbar.select(4);
+  c.hotbar.update({ slots: [{ itemId: 'wheat_seed', quantity: 1 }], items: {} });
+  c.scene.beginMachine(machine, 'keyboard');
+  assert.equal(c.socket.sent.length, 0, 'the mill needs two seeds');
+  c.hotbar.update({ slots: [{ itemId: 'wheat_seed', quantity: 2 }], items: {} });
+  c.scene.beginMachine(machine, 'keyboard');
+  assert.equal(c.socket.sent.at(-1).action, 'start');
+  assert.equal(c.socket.sent.at(-1).machine_id, 'mill');
+});
+
+
+test('the scythe harvests mature crops and refuses empty or growing plots', () => {
+  const c = client('player');
+  c.welcome('player');
+  c.setMap({ terrain: [{ x: 20, y: 20, type: 'soil' }], objects: [] });
+  c.hotbar.select(3);
+  assert.deepEqual(c.hotbar.selection, { kind: 'tool', id: 'scythe' });
+  c.scene.useTool({ x: 20, y: 20 });
+  assert.equal(c.socket.sent.length, 0, 'empty soil cannot be harvested');
+  for (const seed of ['turnip', 'wheat']) {
+    c.socket.message({ type: 'state', players: {}, serverTime: Date.now(), plots: {
+      '20,20': { x: 20, y: 20, tilled: true, watered: true, seed, maturesAt: Date.now() + 60000 },
+    } });
+    const before = c.socket.sent.length;
+    c.scene.useTool({ x: 20, y: 20 });
+    assert.equal(c.socket.sent.length, before, 'growing crops cannot be harvested');
+    c.socket.message({ type: 'state', players: {}, serverTime: Date.now(), plots: {
+      '20,20': { x: 20, y: 20, tilled: true, watered: true, seed, maturesAt: Date.now() - 1000 },
+    } });
+    c.scene.useTool({ x: 20, y: 20 });
+    assert.deepEqual(c.socket.sent.at(-1), { type: 'plot', x: 20, y: 20, action: 'harvest' });
+    assert.equal(c.socket.sent.length, before + 1);
+  }
+});

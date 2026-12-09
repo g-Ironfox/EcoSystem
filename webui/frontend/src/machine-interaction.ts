@@ -101,7 +101,7 @@ export class MachinePanel {
 
   private itemName(id: string) { return ({wheat:'小麦', wheat_seed:'小麦种子', straw:'麦秆', flour:'面粉', dough:'面团', bread:'面包'} as Record<string,string>)[id] ?? id; }
 
-  render(machine: MapObject | undefined, interaction: MachineInteraction, now: number, visible: boolean) {
+  render(machine: MapObject | undefined, interaction: MachineInteraction, now: number, visible: boolean, inputHint?: string) {
     this.root.hidden = !visible || !(machine || interaction.job || interaction.completion);
     if (this.root.hidden) return;
     const progress = interaction.progress(now);
@@ -120,6 +120,6 @@ export class MachinePanel {
     const duration = definition.durationMs;
     this.hint.textContent = finished ? '产物已放入背包 · 松开后可再次操作'
       : working ? '继续按住 · 松开或移动会中断'
-      : `按住空格或长按机器 ${duration / 1000} 秒 · 满格后产出`;
+      : inputHint ?? `按住空格或长按机器 ${duration / 1000} 秒 · 满格后产出`;
   }
 }

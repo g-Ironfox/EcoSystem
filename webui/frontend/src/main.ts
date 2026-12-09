@@ -7,14 +7,13 @@ import { DEFAULT_MAP, type MapDocument, type MapObject } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
 import { machineTextures } from './machine-assets';
 import { MachineInteraction, MachinePanel, nearestMachine, machineAtPoint, isMachineType, machineDefinitions, type MachineEvent, type HoldSource } from './machine-interaction';
-import { InventoryUI, SeedSelection } from './inventory';
-import turnipSeedIcon from './assets/icon-seed.png';
-import wheatSeedIcon from './assets/icon-wheat-seed.png';
+import { InventoryUI } from './inventory';
+import { Hotbar } from './hotbar';
+import { plotActionFor, machineInputError, itemQuantity } from './hotbar-model';
 import skins from './assets/skins.json';
 import { RemoteMotion } from './remote-motion';
-import { interactionError, mapWithPlots, plotAt, plotState, type Plot, type PlotAction } from './plot-model';
+import { interactionError, mapWithPlots, plotAt, plotState, type Plot } from './plot-model';
 
-type Tool = PlotAction;
 type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean };
 
 const TILE = 32;
@@ -33,9 +32,6 @@ function skinFrame(id: string, facing = 'down', frame = 0) {
 }
 const players = new Map<string, PlayerData>();
 const plots = new Map<string, Plot>();
-let activeTool: Tool = 'hoe';
-const seedSelection = new SeedSelection();
-const seedIcons = { turnip_seed: turnipSeedIcon, wheat_seed: wheatSeedIcon };
 let socket: WebSocket | undefined;
 let playerId = '';
 let connectionId = '';
@@ -51,23 +47,16 @@ let sceneRef: FarmScene | undefined;
 let currentMap: MapDocument = DEFAULT_MAP;
 let toastTimer = 0;
 let serverOffset = 0;
-function syncSelectedSeed(seedId: 'turnip_seed' | 'wheat_seed') {
-  const tool = document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]');
-  if (!tool) return;
-  tool.querySelector('strong')!.textContent = seedId === 'wheat_seed' ? '小麦种子' : '芜菁种子';
-  tool.querySelector<HTMLImageElement>('.tool-icon img')!.src = seedIcons[seedId];
-  tool.dataset.seedId = seedId;
-}
-seedSelection.subscribe(syncSelectedSeed);
-
+const hotbar = new Hotbar(() => sceneRef?.cancelMachine(), () => inventoryUI.toggle());
+hotbar.setReadOnly(observerMode);
 const inventoryUI = new InventoryUI(
   () => {
     if (observerMode) return;
     if (socket?.readyState === WebSocket.OPEN) send({ type: 'inventory', action: 'sort' });
     else notify('连接农场后才能整理背包');
   },
-  seedSelection,
-  () => { if (!observerMode) document.querySelector<HTMLButtonElement>('.tool[data-tool="seed"]')?.click(); },
+  hotbar,
+  () => sceneRef?.cancelMachine(),
   observerMode,
 );
 
@@ -104,6 +93,7 @@ function connect() {
     reconnectAllowed = false;
     return;
   }
+  hotbar.setUser(userId);
   sessionReady = false;
   updateModeToggle();
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -112,7 +102,7 @@ function connect() {
   socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?${params}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
-    if (data.inventory) inventoryUI.update(data.inventory);
+    if (data.inventory) { hotbar.update(data.inventory); inventoryUI.update(data.inventory); }
     if (data.type === 'machine') {
       if (data.actorId === playerId) sceneRef?.receiveMachine(data);
       return;
@@ -147,6 +137,7 @@ function connect() {
       sessionReady = true;
       document.body.classList.toggle('observer-mode', observerMode);
       inventoryUI.setReadOnly(observerMode);
+      hotbar.setReadOnly(observerMode);
       updateModeToggle();
       playerId = data.playerId;
       connectionId = data.connectionId;
@@ -245,11 +236,13 @@ class FarmScene extends Phaser.Scene {
     this.input.keyboard!.on('keydown-SPACE', (event: KeyboardEvent) => {
       if (observerMode || event.repeat) return;
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.tool')) return;
+      if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.hotbar-slot')) return;
       if (!inventoryUI.isOpen) {
         event.preventDefault();
         const machine = nearestMachine(currentMap, this.player.x, this.player.y);
-        if (machine) this.beginMachine(machine, 'keyboard');
+        const hand = hotbar.selection;
+        const matchesMachine = machine && hand?.kind === 'item' && hand.id in machineDefinitions[machine.type as keyof typeof machineDefinitions].input;
+        if (machine && (matchesMachine || !plotActionFor(hand))) this.beginMachine(machine, 'keyboard');
         else this.useTool();
       }
     });
@@ -382,6 +375,8 @@ class FarmScene extends Phaser.Scene {
     if (!canControl() || inventoryUI.isOpen) return;
     const nearest = nearestMachine({ ...currentMap, objects: [machine] }, this.player.x, this.player.y);
     if (!nearest) { notify(`请靠近${machineDefinitions[machine.type as keyof typeof machineDefinitions].name}，再按住空格或长按机器`); return; }
+    const error = machineInputError(hotbar.selection, hotbar.state, machineDefinitions[machine.type as keyof typeof machineDefinitions].input);
+    if (error) { notify(error); return; }
     if (this.moving) { notify('停下脚步后再操作设备'); return; }
     // Flush the last local position before the server checks reach and stationary state.
     send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: false });
@@ -394,7 +389,7 @@ class FarmScene extends Phaser.Scene {
     if (!control || this.moving || inventoryUI.isOpen || document.hidden) interaction.cancel();
     interaction.tick(performance.now());
     const nearest = nearestMachine(currentMap, this.player.x, this.player.y);
-    this.machinePanel?.render(nearest, interaction, performance.now(), control && !inventoryUI.isOpen);
+    this.machinePanel?.render(nearest, interaction, performance.now(), control && !inventoryUI.isOpen, nearest ? machineInputError(hotbar.selection, hotbar.state, machineDefinitions[nearest.type as keyof typeof machineDefinitions].input) : undefined);
   }
 
   private useTool(target = this.targetTile()) {
@@ -407,10 +402,14 @@ class FarmScene extends Phaser.Scene {
       return;
     }
     if (machineAtPoint(currentMap, tile.x * TILE + TILE / 2, tile.y * TILE + TILE / 2)) { notify('机器占用了这块土地，请靠近后按住空格或长按机器操作'); return; }
-    const error = interactionError(currentMap, plots, tile.x, tile.y, activeTool, Date.now() + serverOffset);
+    const hand = hotbar.selection;
+    const action = plotActionFor(hand);
+    if (!action) { notify(hand ? '这个物品暂时不能用于地块，请对准对应的机器' : '当前空手，请先选择工具或种子'); return; }
+    if (action === 'seed' && hand?.kind === 'item' && itemQuantity(hotbar.state, hand.id) < 1) { notify('种子已经用完，获取后会自动补充到快捷栏'); return; }
+    const error = interactionError(currentMap, plots, tile.x, tile.y, action, Date.now() + serverOffset);
     if (error) { notify(error); return; }
-    send({ type: 'plot', x: tile.x, y: tile.y, action: activeTool,
-      ...(activeTool === 'seed' ? { seed_id: seedSelection.selected } : {}) });
+    send({ type: 'plot', x: tile.x, y: tile.y, action,
+      ...(action === 'seed' && hand?.kind === 'item' ? { seed_id: hand.id } : {}) });
   }
 
   drawPlot(plot: Plot) {
@@ -507,7 +506,8 @@ class FarmScene extends Phaser.Scene {
     this.player.setDepth(this.player.y + 20);
     const target = this.targetTile();
     this.highlight.setPosition(target.x * TILE + TILE / 2, target.y * TILE + TILE / 2);
-    this.highlight.setFillStyle(activeTool === 'hoe' ? 0xffefae : activeTool === 'water' ? 0xa9e6e0 : 0xd8efa8, 0.16);
+    const action = plotActionFor(hotbar.selection);
+    this.highlight.setFillStyle(action === 'hoe' ? 0xffefae : action === 'water' ? 0xa9e6e0 : 0xd8efa8, action ? 0.16 : 0.04);
     if (control && ((this.time.now - this.lastSent > 90 && this.moving) || wasMoving !== this.moving)) {
       send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: this.moving });
       this.lastSent = this.time.now;
@@ -528,20 +528,11 @@ const game = new Phaser.Game({
   scene: [FarmScene],
 });
 
-document.querySelectorAll<HTMLButtonElement>('.tool').forEach((button) => {
-  button.addEventListener('click', () => {
-    if (observerMode) return;
-    activeTool = button.dataset.tool as Tool;
-    document.querySelector('.tool.active')?.classList.remove('active');
-    button.classList.add('active');
-  });
-});
-
 window.addEventListener('keydown', (event) => {
-  const key = event.key;
-  if ((key === 'b' || key === 'B') && !event.repeat) { event.preventDefault(); inventoryUI.toggle(); }
-  if (inventoryUI.isOpen || observerMode) return;
-  if (['1', '2', '3', '4'].includes(key)) document.querySelector<HTMLButtonElement>(`.tool[data-tool="${({ '1': 'hoe', '2': 'water', '3': 'seed', '4': 'harvest' } as Record<string, string>)[key]}"]`)?.click();
+  if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable]')) return;
+  if ((event.key === 'b' || event.key === 'B') && !event.repeat) { event.preventDefault(); inventoryUI.toggle(); return; }
+  if (observerMode || inventoryUI.isOpen || event.repeat) return;
+  if (/^[1-8]$/.test(event.key)) { event.preventDefault(); hotbar.select(Number(event.key) - 1); }
 });
 
 document.querySelector('#clear-farm')?.addEventListener('click', () => {

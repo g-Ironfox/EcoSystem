@@ -13,7 +13,7 @@
           <a class="icon-button admin-button" href="/admin.html" title="用户管理后台" aria-label="用户管理后台">♙</a>
           <a class="icon-button" id="mode-toggle" href="/?mode=observer" title="观察模式">观察</a>
           <button class="icon-button" id="share-room" title="Copy farm link" aria-label="Copy farm link">⧉</button>
-          <button class="icon-button" id="toggle-panel" title="Show or hide farm panel" aria-label="Show or hide farm panel" aria-expanded="true">☰</button>
+          <button class="icon-button" id="toggle-panel" title="Show or hide farm panel" aria-label="Show or hide farm panel" aria-expanded="false">☰</button>
         </div>
         <a class="brand" href="/" aria-label="Little Acre 首页"><span class="brand-mark"><img src="/src/assets/icon-flower.png" alt="" /></span><span>Little Acre</span></a>
         <div class="day-label"><span class="sun-icon"><img src="/src/assets/icon-sun.png" alt="" /></span><span>春季 · 第 1 天</span></div>
@@ -32,23 +32,17 @@
               </div>
             </section><div class="toast" id="toast" aria-live="polite"></div></div>
           <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用工具</span><span>靠近机器，按住空格加工</span></div>
+          <nav class="hotbar" id="hotbar" aria-label="快捷栏"></nav>
         </section>
-        <aside class="side-panel" id="farm-panel">
+        <aside class="side-panel collapsed" id="farm-panel">
           <div class="panel-heading"><div><span class="eyebrow">你的农场</span><h1>向日葵农场</h1></div><button class="icon-button" id="copy-room" title="复制房间链接" aria-label="复制房间链接">⧉</button></div>
           <div class="weather-line"><span class="weather-icon"><img src="/src/assets/icon-sun.png" alt="" /></span><div><strong>晴朗的一天</strong><small>微风轻轻吹过田野</small></div><span class="temperature">21°</span></div>
           <div class="divider"></div>
-          <div class="section-label"><span>工具栏</span><small>选择工具，再对准地块</small></div>
-          <div class="tool-list" role="group" aria-label="选择农具">
-            <button class="tool active" data-tool="hoe"><span class="tool-icon hoe-icon"><img src="/src/assets/icon-hoe.png" alt="" /></span><span><strong>锄头</strong><small>开垦土地</small></span><kbd>1</kbd></button>
-            <button class="tool" data-tool="water"><span class="tool-icon water-icon"><img src="/src/assets/icon-water.png" alt="" /></span><span><strong>水壶</strong><small>浇灌作物</small></span><kbd>2</kbd></button>
-            <button class="tool" data-tool="seed"><span class="tool-icon seed-icon"><img src="/src/assets/icon-seed.png" alt="" /></span><span><strong>芜菁种子</strong><small id="seed-count">正在读取种子</small></span><kbd>3</kbd></button>
-            <button class="tool" data-tool="harvest"><span class="tool-icon harvest-icon"><img src="/src/assets/icon-turnip.png" alt="" /></span><span><strong>收获</strong><small>采收成熟作物</small></span><kbd>4</kbd></button>
+          <div class="panel-actions">
+            <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
+            <button class="text-button" id="clear-farm">重置农田</button>
           </div>
-          <div class="divider"></div>
-          <div class="section-label inventory-label"><span>随身物品</span><button class="text-button" id="clear-farm">重置农田</button></div>
-          <div class="inventory" id="inventory-preview" aria-live="polite">正在读取背包…</div>
-          <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
-          <div class="farm-note"><span>✦</span><p>开垦 → 播种 → 浇水，等待 60 秒后按 4 收获。带上小麦，靠近脱粒机按住空格 10 秒，可得到种子和麦秆；带上小麦种子，靠近石磨按住空格 10 秒，可磨成面粉。案板制作面团（10 秒），烤炉烤成面包（15 秒）。按 B 查看背包。</p></div>
+          <div class="farm-note"><span>✦</span><p>选择底部快捷栏物品后，点击地块或机器进行交互。种子会消耗库存；机器需拿着对应材料并按住空格或长按机器。WASD 移动，1–8 切换快捷栏，B 打开背包。背包中可指定物品栏位；同一物品再次放入会交换位置。</p></div>
           <footer>小小农场 · 一起慢慢长大 <a href="/editor.html" target="_blank" rel="noopener">地图编辑器 ↗</a><a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
         </aside>
       </main>
@@ -58,7 +52,7 @@
       <p class="backpack-status" id="inventory-status" aria-live="polite">正在读取背包…</p>
       <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
       <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
-      <div class="inventory-detail" id="inventory-detail">选择一件物品，查看它的用途。</div>
+      <div class="inventory-detail" id="inventory-detail">选择物品查看用途，放入底部快捷栏即可拿在手上。</div>
       <footer class="backpack-footer"><span>物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
