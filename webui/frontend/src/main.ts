@@ -60,6 +60,8 @@ const inventoryUI = new InventoryUI(
   observerMode,
 );
 
+inventoryUI.setReadOnly(observerMode);
+
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
 const playerCount = document.querySelector<HTMLElement>('#player-count')!;
 const toast = document.querySelector<HTMLElement>('#toast')!;
@@ -527,6 +529,8 @@ const game = new Phaser.Game({
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [FarmScene],
 });
+
+document.querySelector('#observer-inventory')?.addEventListener('click', () => inventoryUI.toggle());
 
 window.addEventListener('keydown', (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable]')) return;

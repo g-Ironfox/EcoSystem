@@ -57,6 +57,9 @@ export class InventoryUI {
   }
 
   private render() {
+    document.querySelector('#inventory-title')!.textContent = this.readOnly ? '目标背包 · 只读' : '我的背包';
+    document.querySelector('#inventory-note')!.textContent = this.readOnly ? '物品随目标角色实时同步 · 仅可查看' : '物品随你的用户 ID 保存';
+    if (!this.state) this.detail.textContent = this.readOnly ? '选择物品查看名称、数量和用途。' : '选择物品查看用途，放入底部快捷栏即可拿在手上。';
     const state = this.state;
     if (!state) return;
     const used = state.slots.filter(Boolean).length;
@@ -101,7 +104,7 @@ export class InventoryUI {
     if (focusedSlot !== undefined) this.grid.querySelector<HTMLButtonElement>(`[data-slot="${focusedSlot}"]`)?.focus();
     this.detail.replaceChildren();
     const slot = state.slots[this.selected];
-    if (!slot) { this.detail.textContent = '选择物品查看用途，放入底部快捷栏即可拿在手上。'; return; }
+    if (!slot) { this.detail.textContent = this.readOnly ? '选择物品查看名称、数量和用途。' : '选择物品查看用途，放入底部快捷栏即可拿在手上。'; return; }
     const item = state.items[slot.itemId];
     const name = document.createElement('strong'); name.textContent = item.name;
     const meta = document.createElement('small'); meta.textContent = `${CATEGORIES[item.category] ?? item.category} · ${slot.quantity} / ${state.stackLimit}`;

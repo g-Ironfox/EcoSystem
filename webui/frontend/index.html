@@ -12,6 +12,7 @@
         <div class="header-actions">
           <a class="icon-button admin-button" href="/admin.html" title="用户管理后台" aria-label="用户管理后台">♙</a>
           <a class="icon-button" id="mode-toggle" href="/?mode=observer" title="观察模式">观察</a>
+          <button class="icon-button observer-inventory-button" id="observer-inventory" type="button" aria-label="查看目标背包" aria-haspopup="dialog">背包</button>
           <button class="icon-button" id="share-room" title="Copy farm link" aria-label="Copy farm link">⧉</button>
           <button class="icon-button" id="toggle-panel" title="Show or hide farm panel" aria-label="Show or hide farm panel" aria-expanded="false">☰</button>
         </div>
@@ -53,7 +54,7 @@
       <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="tools" aria-pressed="false">工具</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
       <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
       <div class="inventory-detail" id="inventory-detail">选择物品查看用途，放入底部快捷栏即可拿在手上。</div>
-      <footer class="backpack-footer"><span>物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
+      <footer class="backpack-footer"><span id="inventory-note">物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
