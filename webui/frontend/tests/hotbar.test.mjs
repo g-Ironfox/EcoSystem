@@ -8,14 +8,29 @@ const { HotbarModel, plotActionFor, machineInputError, itemQuantity } = await im
 
 const inventory = { items: Object.fromEntries(Object.entries({ hoe: 'hoe', water: 'water', scythe: 'harvest', turnip_seed: 'seed', wheat_seed: 'seed' }).map(([id, plotAction]) => [id, { plotAction }])) };
 
-test('shortcuts follow item identity through sorting, depletion and replenishment', () => {
-  const model = new HotbarModel();
-  model.select(4);
-  const before = { slots: [{ itemId: 'wood', quantity: 3 }, { itemId: 'wheat_seed', quantity: 2 }, { itemId: 'wheat_seed', quantity: 99 }], items: {} };
-  assert.equal(itemQuantity(before, model.selection.id), 101);
-  assert.equal(itemQuantity({ ...before, slots: [...before.slots].reverse() }, model.selection.id), 101);
-  assert.equal(itemQuantity({ ...before, slots: [] }, model.selection.id), 0);
-  assert.equal(itemQuantity(before, model.selection.id), 101);
+test('inventory reconciliation keeps remaining stacks and clears exhausted items into persistent empty hands', () => {
+  const model = new HotbarModel([null, null, 'dough', null, 'wheat_seed', null, null, null]);
+  model.select(2);
+  const stocked = { slots: [{ itemId: 'dough', quantity: 1 }, { itemId: 'wheat_seed', quantity: 1 }, { itemId: 'wheat_seed', quantity: 99 }], items: {} };
+  assert.equal(model.reconcile(stocked), false);
+  assert.equal(itemQuantity(stocked, 'wheat_seed'), 100);
+  const remaining = { ...stocked, slots: [{ itemId: 'wheat_seed', quantity: 1 }] };
+  assert.equal(model.reconcile(remaining), true);
+  assert.equal(model.selectedIndex, 2);
+  assert.equal(model.selection, null);
+  assert.deepEqual(model.slots[4], { id: 'wheat_seed' });
+  assert.equal(model.reconcile(remaining), false);
+  const reloaded = new HotbarModel(model.savedItems);
+  assert.equal(reloaded.slots[2], null);
+  assert.equal(reloaded.reconcile(stocked), false, 'restocking does not resurrect cleared shortcuts');
+  reloaded.assign('dough', 2);
+  assert.deepEqual(reloaded.slots[2], { id: 'dough' });
+});
+
+test('initial inventory snapshot clears obsolete zero-count bindings and handles every item equally', () => {
+  const model = new HotbarModel(['hoe', 'water', 'scythe', 'turnip_seed', 'bread', null, null, null]);
+  assert.equal(model.reconcile({ slots: [], items: {} }), true);
+  assert.deepEqual(model.savedItems, Array(8).fill(null));
 });
 
 test('all eight slots support items, including swapping and removing farming equipment', () => {

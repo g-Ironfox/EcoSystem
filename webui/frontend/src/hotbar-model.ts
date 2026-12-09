@@ -41,6 +41,16 @@ export class HotbarModel {
     this.selectedIndex = position;
   }
 
+  /** Reconcile only authoritative inventory snapshots; missing stock becomes a real empty slot. */
+  reconcile(inventory: InventoryState) {
+    let changed = false;
+    this.items = this.items.map(id => {
+      if (id && itemQuantity(inventory, id) < 1) { changed = true; return null; }
+      return id;
+    });
+    return changed;
+  }
+
   clear(index: number) {
     if (Number.isInteger(index) && index >= 0 && index < this.items.length) this.items[index] = null;
   }

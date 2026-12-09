@@ -405,7 +405,7 @@ class FarmScene extends Phaser.Scene {
     const hand = hotbar.selection;
     const action = plotActionFor(hand, hotbar.state);
     if (!action) { notify(hand ? '这个物品暂时不能用于地块，请对准对应的机器' : '当前空手，请先选择要使用的物品'); return; }
-    if (!hand || itemQuantity(hotbar.state, hand.id) < 1) { notify('背包中没有这个物品，获取后会自动补充到快捷栏'); return; }
+    if (!hand || itemQuantity(hotbar.state, hand.id) < 1) { notify('背包中没有这个物品，请重新选择'); return; }
     const error = interactionError(currentMap, plots, tile.x, tile.y, action, Date.now() + serverOffset);
     if (error) { notify(error); return; }
     send({ type: 'plot', x: tile.x, y: tile.y, action, item_id: hand.id,

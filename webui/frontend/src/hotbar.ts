@@ -82,7 +82,11 @@ export class Hotbar {
     this.render();
   }
 
-  update(inventory: InventoryState) { this.inventory = inventory; this.render(); }
+  update(inventory: InventoryState) {
+    this.inventory = inventory;
+    if (this.model.reconcile(inventory)) this.save();
+    this.render();
+  }
   setReadOnly(readOnly: boolean) { this.readOnly = readOnly; this.render(); }
 
   name(selection: HandSelection): string {
@@ -118,7 +122,6 @@ export class Hotbar {
     const hand = this.selection;
     this.label.textContent = this.name(hand);
     this.hint.textContent = !hand ? '按 B 从背包配置快捷栏'
-      : itemQuantity(this.inventory, hand.id) === 0 ? '物品已用完 · 获取后自动补充'
       : this.inventory?.items[hand.id]?.hint ? this.inventory.items[hand.id].hint!
       : ['wheat', 'flour', 'dough'].includes(hand.id) ? '靠近对应机器，长按机器或按住空格加工'
       : '材料暂存于背包 · 当前暂无可用交互';
