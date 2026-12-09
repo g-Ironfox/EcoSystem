@@ -1,7 +1,7 @@
 {
   "rangePixels": 64,
   "heartbeatMs": 200,
-  "holdTimeoutMs": 1000,
+  "holdTimeoutMs": 2000,
   "thresher": {
     "name": "脱粒机",
     "durationMs": 10000,

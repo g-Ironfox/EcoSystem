@@ -88,21 +88,17 @@ class NpcController(threading.Thread):
         self._update(connected=True, phase=farmer.phase, x=farmer.x, y=farmer.y, last_error=None,
                      connections=self.status()["connections"] + 1)
         LOG.info("%s joined room %s on %s", self.resident.name, self.settings.room, self.name)
-        # Machine holds need a reliable cadence even when movement is configured at 1 Hz.
+        # The decision loop is the only place that chooses NPC actions. It runs
+        # often enough to maintain the server-owned machine hold lease.
         period = min(1 / self.settings.tick_hz, farmer.HEARTBEAT_SECONDS)
         previous = time.monotonic()
         deadline = previous
-        last_move, last_move_sent = None, 0.0
         while not self.stop_event.is_set():
             now = time.monotonic()
             if now >= deadline:
-                payloads = farmer.step(now, now - previous)
+                payloads = farmer.decide(now, now - previous)
                 previous, deadline = now, now + period
                 for payload in payloads:
-                    if payload["type"] == "move":
-                        if payload == last_move and now - last_move_sent < 2:
-                            continue
-                        last_move, last_move_sent = payload, now
                     socket.send(json.dumps(payload))
                 self._update(phase=farmer.phase, x=farmer.x, y=farmer.y,
                              field=farmer.field, batches=farmer.batches, last_error=farmer.last_error)

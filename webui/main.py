@@ -25,7 +25,7 @@ from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_s
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
 
-from machines import MACHINE_TYPES, MachineError, advance_job, job_event, machine_rules, start_job
+from machines import MACHINE_TYPES, RULES, MachineError, advance_job, job_event, machine_rules, start_job
 
 LOG = logging.getLogger(__name__)
 
@@ -197,12 +197,62 @@ class UserUpdate(BaseModel):
 
 
 def get_room(room_id: str) -> dict[str, Any]:
-    return rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "observer_sockets": {}, "plots": {}, "sockets": set(), "api_players": set(), "machine_jobs": {}})
+    room = rooms.setdefault(room_id, {"players": {}, "player_sockets": {}, "observer_sockets": {},
+                                      "plots": {}, "sockets": set(), "api_players": set(),
+                                      "machine_jobs": {}, "machine_tasks": {}, "machine_watchers": {}})
+    # machine_jobs is the actor lookup; machine_tasks is the authoritative task table.
+    room.setdefault("machine_jobs", {})
+    room.setdefault("machine_tasks", {})
+    room.setdefault("machine_watchers", {})
+    return room
+
+
+def remove_machine_task(room: dict[str, Any], actor_id: str):
+    job = room["machine_jobs"].pop(actor_id, None)
+    if job:
+        room["machine_tasks"].pop(job.job_id, None)
+        watcher = room["machine_watchers"].pop(job.job_id, None)
+        if watcher and watcher is not asyncio.current_task():
+            watcher.cancel()
+    return job
+
+
+def machine_job_event(room: dict[str, Any], job, state="working", message=None):
+    player = room["players"].get(job.actor_id, {})
+    return job_event(job, state, message, player.get("name", job.actor_id))
+
+
+def machine_state(room: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {job.machine_id: machine_job_event(room, job)
+            for job in room["machine_tasks"].values()}
+
+
+async def watch_machine_task(room_id: str, actor_id: str, job_id: str) -> None:
+    timeout = RULES["holdTimeoutMs"] / 1000
+    interval = min(.25, timeout / 2)
+    try:
+        while True:
+            await asyncio.sleep(interval)
+            room = get_room(room_id)
+            job = room["machine_jobs"].get(actor_id)
+            if job is None or job.job_id != job_id:
+                return
+            if time.monotonic() - job.last_hold > timeout:
+                remove_machine_task(room, actor_id)
+                await broadcast(room_id, machine_job_event(room, job, "cancelled", "工作信号中断，机器已释放"))
+                return
+    finally:
+        room = get_room(room_id)
+        if room["machine_watchers"].get(job_id) is asyncio.current_task():
+            room["machine_watchers"].pop(job_id, None)
 
 
 def public_state(room_id: str) -> dict[str, Any]:
     room = get_room(room_id)
-    return {"type": "state", "players": room["players"], "plots": room["plots"], "serverTime": int(time.time() * 1000)}
+    occupied_machines = {job.machine_id: job.job_id for job in room["machine_tasks"].values()}
+    return {"type": "state", "players": room["players"], "plots": room["plots"],
+            "occupiedMachines": occupied_machines, "machineTasks": machine_state(room),
+            "serverTime": int(time.time() * 1000)}
 
 
 async def broadcast(room_id: str, message: dict[str, Any]) -> None:
@@ -218,10 +268,13 @@ async def broadcast(room_id: str, message: dict[str, Any]) -> None:
 async def disconnect_user(user_id: str, reason: str) -> None:
     removed_sockets = set()
     changed_rooms = []
+    released_jobs = []
     # Revoke every connection before yielding; persistence must not delay revocation.
     for room_id, room in tuple(rooms.items()):
         room["api_players"].discard(user_id)
-        room["machine_jobs"].pop(user_id, None)
+        job = remove_machine_task(room, user_id)
+        if job:
+            released_jobs.append((room_id, job))
         removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
         removed_sockets.update(removed)
         room["sockets"].difference_update(removed)
@@ -239,6 +292,8 @@ async def disconnect_user(user_id: str, reason: str) -> None:
             await active_socket.close(code=1008, reason=reason)
         except (RuntimeError, WebSocketDisconnect, OSError):
             pass
+    for room_id, job in released_jobs:
+        await broadcast(room_id, machine_job_event(get_room(room_id), job, "cancelled", "玩家离开，机器已释放"))
     for room_id in changed_rooms:
         await broadcast(room_id, public_state(room_id))
     if reason != "User deleted":
@@ -513,44 +568,64 @@ def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
 
 async def apply_machine_action(room_id, player, message, source):
     room = get_room(room_id)
-    jobs = room["machine_jobs"]
     user_id = player["userId"]
-    job = jobs.get(user_id)
+    job = room["machine_jobs"].get(user_id)
     job_id, machine_id = message.get("job_id"), message.get("machine_id")
     action = message.get("action")
+    inventory = None
+    now = time.monotonic()
     try:
         if not job_id or not machine_id or action not in {"start", "hold", "cancel"}:
             raise MachineError("无效的机器操作")
         if action == "start":
-            if job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
-                candidate = start_job(load_map()["map"], player, machine_id, job_id, source, time.monotonic())
-                user_inventory(user_id, changes=candidate.recipe, preview=True)
-                jobs[user_id] = job = candidate
-        elif job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
-            raise MachineError("这次操作已结束，请重新按住交互")
-        if action == "cancel":
-            jobs.pop(user_id, None)
-            event = job_event(job, "cancelled")
-        elif action == "hold" and advance_job(job, load_map()["map"], player, time.monotonic()):
-            inventory = user_inventory(user_id, changes=job.recipe)
-            # Remove before broadcasting: duplicate completion requests cannot grant twice.
-            jobs.pop(user_id, None)
-            definition = machine_rules(job.machine_type)
-            outputs = "、".join(f"{ITEMS[item]['name']} ×{amount}" for item, amount in definition["output"].items())
-            event = job_event(job, "complete", f"{definition['name']}完成：{outputs} 已放入背包")
-            await broadcast(room_id, event)
-            await sync_inventory(user_id)
-            return {**event, "inventory": inventory}
+            if job is not None:
+                if (job.job_id, job.machine_id, job.source) == (job_id, machine_id, source):
+                    return machine_job_event(room, job)
+                raise MachineError("角色正在操作其他机器")
+            if job_id in room["machine_tasks"]:
+                raise MachineError("任务 ID 已在使用")
+            if any(active.machine_id == machine_id for active in room["machine_tasks"].values()):
+                raise HTTPException(409, "这台机器正被其他玩家使用")
+            candidate = start_job(load_map()["map"], player, machine_id, job_id, source, now)
+            user_inventory(user_id, changes=candidate.recipe, preview=True)
+            candidate.last_progress_broadcast = now
+            room["machine_jobs"][user_id] = candidate
+            room["machine_tasks"][job_id] = candidate
+            room["machine_watchers"][job_id] = asyncio.create_task(
+                watch_machine_task(room_id, user_id, job_id))
+            event = machine_job_event(room, candidate)
         else:
-            event = job_event(job)
+            if job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
+                raise MachineError("这次操作已结束，请重新按住交互")
+            if action == "cancel":
+                remove_machine_task(room, user_id)
+                event = machine_job_event(room, job, "cancelled")
+            elif advance_job(job, load_map()["map"], player, now):
+                inventory = user_inventory(user_id, changes=job.recipe)
+                remove_machine_task(room, user_id)
+                definition = machine_rules(job.machine_type)
+                outputs = "、".join(f"{ITEMS[item]['name']} ×{amount}" for item, amount in definition["output"].items())
+                event = machine_job_event(room, job, "complete", f"{definition['name']}完成：{outputs} 已放入背包")
+            else:
+                event = machine_job_event(room, job)
+    except HTTPException:
+        raise
     except (MachineError, InventoryError) as error:
         if job is not None and (job.job_id, job.source) == (job_id, source):
-            jobs.pop(user_id, None)
+            remove_machine_task(room, user_id)
         event = {"type": "machine", "actorId": player["id"], "machineId": machine_id,
                  "jobId": job_id, "state": "error", "message": str(error)}
-    await broadcast(room_id, event)
-    return event
 
+    should_broadcast = (action != "hold" or event.get("state") != "working"
+                        or now - job.last_progress_broadcast >= .5)
+    if should_broadcast:
+        if event.get("state") == "working" and action == "hold":
+            job.last_progress_broadcast = now
+        await broadcast(room_id, event)
+    if inventory is not None:
+        await sync_inventory(user_id)
+        return {**event, "inventory": inventory}
+    return event
 
 async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None, *, read_only: bool = False) -> dict[str, Any]:
     if read_only:
@@ -564,11 +639,19 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
             raise HTTPException(400, "Invalid movement")
         job = room["machine_jobs"].get(player["userId"])
         if job and (player["moving"] or (player["x"], player["y"]) != (job.x, job.y)):
-            room["machine_jobs"].pop(player["userId"], None)
-            await broadcast(room_id, job_event(job, "cancelled", f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
+            remove_machine_task(room, player["userId"])
+            await broadcast(room_id, machine_job_event(
+                room, job, "cancelled",
+                f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
         position_writer.queue(room_id, player)
         await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
         return {"player": player}
+    job = room["machine_jobs"].get(player["userId"])
+    if job:
+        remove_machine_task(room, player["userId"])
+        await broadcast(room_id, machine_job_event(
+            room, job, "cancelled",
+            f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
     if kind == "inventory":
         if message.get("action") != "sort":
             raise HTTPException(400, "Unknown inventory action")
@@ -580,7 +663,6 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         await broadcast(room_id, public_state(room_id))
         return {"plots": {}}
     if kind == "leave":
-        room["machine_jobs"].pop(player["userId"], None)
         await save_position(room_id, player)
         room["api_players"].discard(player["id"])
         if not room["player_sockets"].get(player["id"]):
@@ -700,7 +782,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
                 await apply_action(room_id, player, message, connection_id, read_only=observer)
             except HTTPException as error:
                 if error.status_code in (403, 409):
-                    await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail})
+                    await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail, "machineId": message.get("machine_id"), "jobId": message.get("job_id")})
     except (WebSocketDisconnect, OSError):
         pass
     finally:
@@ -713,7 +795,8 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
         else:
             job = room["machine_jobs"].get(user_id)
             if job and job.source == connection_id:
-                room["machine_jobs"].pop(user_id, None)
+                remove_machine_task(room, user_id)
+                await broadcast(room_id, machine_job_event(room, job, "cancelled", "玩家断开连接，机器已释放"))
             connections = room["player_sockets"].get(user_id, set())
             was_controller = socket in connections
             connections.discard(socket)

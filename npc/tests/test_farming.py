@@ -93,12 +93,14 @@ class FarmGame:
 class WheatFarmerTests(unittest.TestCase):
     def test_two_real_crop_and_thresher_cycles_replenish_seeds(self):
         game = FarmGame()
-        game.until(lambda: game.farmer.batches == 2)
+        game.until(lambda: game.farmer.batches == 2
+                       and game.farmer.quantity("wheat_seed") == 8
+                       and game.farmer.quantity("straw") == 2)
         self.assertEqual(game.farmer.quantity("wheat_seed"), 8)
         self.assertEqual(game.farmer.quantity("straw"), 2)
         self.assertEqual(game.farmer.quantity("wheat"), 0)
-        self.assertEqual([m["action"] for m in game.actions if m["type"] == "plot"],
-                         ["hoe", "seed", "water", "harvest", "seed", "water", "harvest"])
+        plot_actions = [m["action"] for m in game.actions if m["type"] == "plot"]
+        self.assertEqual(plot_actions[:7], ["hoe", "seed", "water", "harvest", "seed", "water", "harvest"])
         starts = [m for m in game.actions if m["type"] == "machine" and m["action"] == "start"]
         self.assertEqual(len({m["job_id"] for m in starts}), 2)
         working = False
@@ -135,10 +137,15 @@ class WheatFarmerTests(unittest.TestCase):
         game = FarmGame()
         game.until(lambda: game.farmer.phase == "growing")
         field = game.farmer.field
+        reconnect_action_index = len(game.actions)
         game.farmer = game.connect()
         game.until(lambda: game.farmer.batches == 1)
+        harvest_index = next(i for i, message in enumerate(game.actions[reconnect_action_index:], reconnect_action_index)
+                            if message.get("action") == "harvest")
+        game.tick()
         self.assertEqual(game.farmer.field, field)
-        self.assertEqual(sum(m.get("action") == "seed" for m in game.actions), 1)
+        self.assertFalse(any(message.get("action") == "seed"
+                             for message in game.actions[reconnect_action_index:harvest_index]))
 
     def test_harvest_waits_for_inventory_and_ignores_other_actors(self):
         game = FarmGame()
@@ -151,6 +158,8 @@ class WheatFarmerTests(unittest.TestCase):
         game.farmer.receive({"type": "plot", "actorId": "other", "plot": plot}, game.now)
         self.assertEqual(game.farmer.pending["kind"], "plot")
         game.farmer.receive({"type": "plot", "actorId": "farmer", "plot": plot}, game.now)
+        self.assertEqual(game.farmer.pending["kind"], "plot")
+        self.assertEqual(game.farmer.step(game.now + .1, .1), [])
         self.assertEqual(game.farmer.pending["kind"], "inventory")
         self.assertEqual(game.farmer.step(game.now + .2, .2), [])
         with self.assertRaises(TimeoutError):
@@ -164,8 +173,50 @@ class WheatFarmerTests(unittest.TestCase):
         self.assertEqual(game.farmer.phase, "waiting_seeds")
         game.farmer.receive({"type": "map", "map": {"terrain": [], "objects": []}}, game.now)
         self.assertEqual(game.farmer.step(game.now + .1, .1), [])
-        self.assertEqual(game.farmer.phase, "waiting_machine")
+        self.assertEqual(game.farmer.phase, "waiting_seeds")
 
+    def test_machine_occupancy_events_apply_only_during_tick_and_resume_on_release(self):
+        game = FarmGame()
+        machine_id = "mill"
+        game.farmer.receive({"type": "machine", "actorId": "other", "machineId": machine_id,
+                             "jobId": "other-job", "state": "working"}, game.now)
+        self.assertNotIn(machine_id, game.farmer.occupied_machines)
+        game.farmer.step(game.now + .1, .1)
+        self.assertIn(machine_id, game.farmer.occupied_machines)
+        self.assertEqual(game.farmer.phase, "walking_to_field")
+        game.farmer.receive({"type": "machine", "actorId": "other", "machineId": machine_id,
+                             "jobId": "other-job", "state": "cancelled"}, game.now + .2)
+        self.assertIn(machine_id, game.farmer.occupied_machines)
+        game.farmer.step(game.now + .3, .1)
+        self.assertNotIn(machine_id, game.farmer.occupied_machines)
+        self.assertNotEqual(game.farmer.phase, "waiting_machine")
+    def test_busy_machine_does_not_stop_field_work(self):
+        game = FarmGame()
+        machine_id = "mill"
+        game.farmer.receive({"type": "machine", "actorId": "other", "machineId": machine_id,
+                             "jobId": "other-job", "state": "working"}, game.now)
+        self.assertNotIn(machine_id, game.farmer.occupied_machines)
+        actions = game.farmer.step(game.now + .1, .1)
+        self.assertIn(machine_id, game.farmer.occupied_machines)
+        self.assertTrue(actions)
+        self.assertNotEqual(game.farmer.phase, "waiting_machine")
+
+    def test_stale_machine_release_does_not_clear_new_occupant(self):
+        game = FarmGame()
+        game.farmer.receive({"type": "machine", "actorId": "other", "machineId": "mill",
+                             "jobId": "new-job", "state": "working"}, game.now)
+        game.farmer.step(game.now + .1, .1)
+        game.farmer.receive({"type": "machine", "actorId": "old", "machineId": "mill",
+                             "jobId": "old-job", "state": "cancelled"}, game.now + .2)
+        game.farmer.step(game.now + .3, .1)
+        self.assertEqual(game.farmer.occupied_machines["mill"], "new-job")
+
+    def test_machine_conflict_does_not_create_permanent_local_occupancy(self):
+        game = FarmGame()
+        game.farmer.receive({"type": "action_result", "status": 409, "machineId": "mill",
+                             "message": "这台机器正被其他玩家使用"}, game.now)
+        game.farmer.step(game.now + .1, .1)
+        self.assertNotIn("mill", game.farmer.occupied_machines)
     def test_unwatered_crop_can_recover_without_spare_seeds(self):
         game = FarmGame()
         game.until(lambda: any(m.get("action") == "seed" for m in game.actions))
@@ -177,6 +228,7 @@ class WheatFarmerTests(unittest.TestCase):
     def test_machine_holds_require_ack_and_cancel_if_map_changes(self):
         game = FarmGame()
         game.until(lambda: game.farmer.job is not None)
+        game.farmer.step(game.now + .1, .1)
         job = game.farmer.job
         job.pop("acknowledged_at")
         job["awaiting_ack"] = True
@@ -187,6 +239,7 @@ class WheatFarmerTests(unittest.TestCase):
         game.farmer.receive({"type": "machine", "actorId": "other", "machineId": job["machine_id"],
                              "jobId": job["id"], "state": "complete"}, game.now)
         self.assertIsNotNone(game.farmer.job)
+        game.farmer.step(game.now + .1, .1)
         game.farmer.receive({"type": "map", "map": {"terrain": [], "objects": []}}, game.now)
         message = game.farmer.step(game.now + .4, .1)[0]
         self.assertEqual(message["action"], "cancel")
@@ -205,9 +258,11 @@ class WheatFarmerTests(unittest.TestCase):
     def test_error_backs_off_and_server_clock_drives_maturity(self):
         game = FarmGame()
         game.farmer.receive({"type": "action_result", "status": 409, "message": "背包已满"}, game.now)
+        self.assertEqual(game.farmer.last_error, None)
         self.assertEqual(game.farmer.step(game.now + 1, .1), [])
         self.assertEqual(game.farmer.last_error, "背包已满")
         game.farmer.receive({"type": "state", "plots": {}, "serverTime": 500000}, game.now)
+        game.farmer.step(game.now + 4, .1)
         self.assertEqual(game.farmer.clock_offset, -500)
 
 

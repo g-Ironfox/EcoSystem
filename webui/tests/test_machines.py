@@ -98,6 +98,16 @@ class MachineActionTests(unittest.IsolatedAsyncioTestCase):
             result = await self.action("hold")
         return result
 
+    async def test_incomplete_hold_ack_is_sent_only_to_owner_socket(self):
+        await self.action("start")
+        socket = AsyncMock()
+        main.get_room("test")["player_sockets"]["farmer"] = {socket}
+        main.broadcast.reset_mock()
+        self.now += .1
+        result = await self.action("hold")
+        self.assertEqual(result["state"], "working")
+        socket.send_text.assert_awaited_once()
+        main.broadcast.assert_not_awaited()
     async def test_no_early_reward_and_duplicate_completion_cannot_repeat_exchange(self):
         self.assertEqual((await self.action("start"))["state"], "working")
         self.assertEqual(self.saved, 0)

@@ -43,6 +43,7 @@ class MachineJob:
     machine_type: str = "thresher"
     duration_ms: int = DURATION_MS
     recipe: tuple = ()
+    last_progress_broadcast: float = 0
 
 
 def machine_in_reach(document, player, machine_id):
@@ -77,9 +78,12 @@ def advance_job(job, document, player, now):
     return job.elapsed_ms >= job.duration_ms
 
 
-def job_event(job, state="working", message=None):
+def job_event(job, state="working", message=None, actor_name=None):
     event = {"type": "machine", "actorId": job.actor_id, "machineId": job.machine_id,
-             "jobId": job.job_id, "machineType": job.machine_type, "state": state, "elapsedMs": job.elapsed_ms, "durationMs": job.duration_ms}
+             "jobId": job.job_id, "machineType": job.machine_type, "state": state,
+             "elapsedMs": job.elapsed_ms, "durationMs": job.duration_ms}
+    if actor_name:
+        event["actorName"] = actor_name
     if message:
         event["message"] = message
     return event

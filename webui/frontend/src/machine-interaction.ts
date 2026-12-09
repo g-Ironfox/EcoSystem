@@ -6,7 +6,8 @@ import type { MapDocument, MapObject } from './map-model';
 export type HoldSource = 'keyboard' | 'pointer';
 export type MachineType = keyof typeof machineDefinitions;
 export function isMachineType(type: string): type is MachineType { return Object.hasOwn(machineDefinitions, type); }
-export type MachineEvent = { jobId: string; machineId: string; machineType?: MachineType; state: 'working' | 'complete' | 'cancelled' | 'error'; elapsedMs?: number; durationMs?: number; message?: string };
+export type MachineEvent = { jobId: string; machineId: string; actorId?: string; actorName?: string; machineType?: MachineType; state: 'working' | 'complete' | 'cancelled' | 'error'; elapsedMs?: number; durationMs?: number; message?: string };
+export type MachineSnapshot = MachineEvent & { receivedAt: number };
 type ActiveJob = { id: string; machine: MapObject; source: HoldSource; elapsed: number; duration: number; acknowledgedAt?: number; sentAt: number; startedAt: number };
 
 export function nearestMachine(map: MapDocument, x: number, y: number) {
@@ -101,25 +102,32 @@ export class MachinePanel {
 
   private itemName(id: string) { return ({wheat:'小麦', wheat_seed:'小麦种子', straw:'麦秆', flour:'面粉', dough:'面团', bread:'面包'} as Record<string,string>)[id] ?? id; }
 
-  render(machine: MapObject | undefined, interaction: MachineInteraction, now: number, visible: boolean, inputHint?: string) {
-    this.root.hidden = !visible || !(machine || interaction.job || interaction.completion);
+  render(machine: MapObject | undefined, interaction: MachineInteraction, machineState: MachineSnapshot | undefined,
+         now: number, visible: boolean, inputHint?: string) {
+    const localJob = interaction.job && (!machine || interaction.job.machine.id === machine.id) ? interaction.job : undefined;
+    const remoteJob = machineState?.state === 'working' && machineState.machineId === machine?.id ? machineState : undefined;
+    this.root.hidden = !visible || !(machine || localJob || interaction.completion);
     if (this.root.hidden) return;
-    const progress = interaction.progress(now);
-    this.progress.value = progress * 100;
-    this.percent.textContent = `${Math.floor(progress * 100)}%`;
-    this.root.classList.toggle('working', Boolean(interaction.job));
-    this.root.classList.toggle('complete', Boolean(interaction.completion));
-    const type = (interaction.job?.machine.type ?? interaction.completion?.machine.type ?? machine?.type ?? 'thresher') as MachineType;
+    const type = (localJob?.machine.type ?? remoteJob?.machineType ?? interaction.completion?.machine.type ?? machine?.type ?? 'thresher') as MachineType;
     const definition = machineDefinitions[type];
     const finished = Boolean(interaction.completion);
-    const working = Boolean(interaction.job);
+    const working = Boolean(localJob || remoteJob);
+    const duration = remoteJob?.durationMs ?? localJob?.duration ?? definition.durationMs;
+    const baseProgress = localJob ? interaction.progress(now)
+      : remoteJob ? Math.min(1, ((remoteJob.elapsedMs ?? 0) + Math.min(500, now - remoteJob.receivedAt)) / duration)
+      : finished ? 1 : 0;
+    const progress = Math.min(working ? .995 : 1, baseProgress);
+    this.progress.value = progress * 100;
+    this.percent.textContent = `${Math.floor(progress * 100)}%`;
+    this.root.classList.toggle('working', working);
+    this.root.classList.toggle('complete', finished);
     const name = definition.name;
-    this.label.textContent = finished ? `${name}完成` : working ? `正在使用${name}` : name;
+    this.label.textContent = finished ? `${name}完成` : working ? `${remoteJob?.actorName ?? (localJob ? '你' : '角色')}正在使用${name}` : name;
     this.recipe.textContent = `${Object.entries(definition.input).map(([id, n]) => `${this.itemName(id)} ×${n}`).join(' ＋ ')}　→　${Object.entries(definition.output).map(([id, n]) => `${this.itemName(id)} ×${n}`).join(' ＋ ')}`;
     this.portrait.src = this.portraits[type];
-    const duration = definition.durationMs;
     this.hint.textContent = finished ? '产物已放入背包 · 松开后可再次操作'
-      : working ? '继续按住 · 松开或移动会中断'
+      : localJob ? '继续按住 · 松开或移动会中断'
+      : remoteJob ? '机器正在工作'
       : inputHint ?? `按住空格或长按机器 ${duration / 1000} 秒 · 满格后产出`;
   }
 }

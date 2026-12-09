@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import math
 import uuid
 from typing import Any
@@ -35,6 +36,8 @@ class WheatFarmer:
         self.retry_at = 0.0
         self.pending: dict[str, Any] | None = None
         self.job: dict[str, Any] | None = None
+        self.occupied_machines: dict[str, str] = {}
+        self.inbox: deque[tuple[dict[str, Any], float]] = deque()
         self.fields = self._fields()
 
     def quantity(self, item: str) -> int:
@@ -68,22 +71,32 @@ class WheatFarmer:
         # Partition a stable list, independent of each client's position or crop state.
         return candidates[self.slot::self.residents]
 
-    def _choose_field(self) -> None:
-        fields = self.fields
-        if self.field in fields:
-            crop = self.plots.get(f"{self.field[0]},{self.field[1]}", {}).get("seed")
-            if crop in (None, "wheat"):
-                return
-        self.field = next((cell for cell in fields
-                           if self.plots.get(f"{cell[0]},{cell[1]}", {}).get("seed") == "wheat"), None)
-        if self.field is None:
-            self.field = next((cell for cell in fields
-                               if not self.plots.get(f"{cell[0]},{cell[1]}", {}).get("seed")), None)
-
     def receive(self, event: dict[str, Any], now: float) -> None:
+        """Synchronize observations; queue only events that can change a decision."""
+        kind = event.get("type")
+        if kind == "machine":
+            machine_id, job_id = event.get("machineId"), event.get("jobId")
+            state = event.get("state")
+            if machine_id and state == "working":
+                self.occupied_machines[machine_id] = job_id or ""
+            elif machine_id and state in {"complete", "cancelled", "error"}:
+                if self.occupied_machines.get(machine_id) in {job_id, ""}:
+                    self.occupied_machines.pop(machine_id, None)
+            # Progress broadcasts update the observed world, not the NPC policy.
+            if state == "working" or event.get("actorId") != self.actor_id:
+                return
+            self.inbox.append((event, now))
+            return
+        if kind == "player":
+            return
+        if kind in {"state", "map", "plot", "inventory", "action_result"}:
+            self.inbox.append((event, now))
+
+    def _apply_event(self, event: dict[str, Any], now: float) -> None:
         kind = event.get("type")
         if kind == "state":
             self.plots = dict(event.get("plots", {}))
+            self.occupied_machines = dict(event.get("occupiedMachines", {}))
             if "serverTime" in event:
                 self.clock_offset = event["serverTime"] / 1000 - now
             self.ready = True
@@ -111,10 +124,7 @@ class WheatFarmer:
                     or event.get("machineId") != job["machine_id"]):
                 return
             state = event.get("state")
-            if state == "working":
-                job["acknowledged_at"] = now
-                job["awaiting_ack"] = False
-            elif state == "complete":
+            if state == "complete":
                 self.job = None
                 self.batches += 1
                 self.pending = {"kind": "inventory", "sent_at": now}
@@ -124,8 +134,14 @@ class WheatFarmer:
                 self._failed(event.get("message", "机器操作中断"), now)
         elif kind == "action_result":
             self.pending = None
-            self._failed(event.get("message", "动作被拒绝"), now)
-
+            if event.get("status") == 409 and event.get("machineId"):
+                if self.job and self.job["id"] == event.get("jobId"):
+                    self.job = None
+                self.occupied_machines[event["machineId"]] = ""
+                self.last_error = event.get("message", "机器正忙")
+                self.retry_at = now
+            else:
+                self._failed(event.get("message", "动作被拒绝"), now)
     def _failed(self, message: str, now: float) -> None:
         self.last_error = message
         self.phase = "blocked"
@@ -153,7 +169,11 @@ class WheatFarmer:
         self.pending = {"kind": "plot", "field": self.field, "action": action, "sent_at": now}
         return {"type": "plot", "x": x, "y": y, "action": action, "item_id": item}
 
-    def step(self, now: float, dt: float) -> list[dict[str, Any]]:
+    def decide(self, now: float, dt: float) -> list[dict[str, Any]]:
+        """The sole policy entry point: consume relevant outcomes, then choose commands."""
+        while self.inbox:
+            event, received_at = self.inbox.popleft()
+            self._apply_event(event, received_at)
         if not self.ready or now < self.retry_at:
             return []
         if self.pending:
@@ -163,8 +183,6 @@ class WheatFarmer:
             return []
         if self.job:
             job = self.job
-            if now - job.get("acknowledged_at", job["sent_at"]) > 2:
-                raise TimeoutError("等待机器心跳确认超时")
             machine = next((obj for obj in self.document.get("objects", [])
                             if obj["id"] == job["machine_id"]), None)
             if machine != job["machine"]:
@@ -172,17 +190,54 @@ class WheatFarmer:
                 self._failed("目标机器已改变", now)
                 return [{"type": "machine", "action": "cancel", "machine_id": job["machine_id"], "job_id": job["id"]}]
             self.phase = "threshing"
-            if not job["awaiting_ack"] and now - job["last_sent"] >= self.HEARTBEAT_SECONDS - 1e-9:
+            if now - job["last_sent"] >= self.HEARTBEAT_SECONDS - 1e-9:
                 job["last_sent"] = now
-                job["awaiting_ack"] = True
                 return [{"type": "machine", "action": "hold", "machine_id": job["machine_id"], "job_id": job["id"]}]
             return []
-        self._choose_field()
-        threshers = [obj for obj in self.document.get("objects", []) if obj["type"] == "thresher"]
-        if not threshers:
-            self.phase = "waiting_machine"
-            return []
-        if self.quantity("wheat"):
+        # Keep farm work ahead of machine trips. Every decision re-evaluates all
+        # fields assigned to this resident, so a growing crop never blocks work
+        # on another plot and a busy thresher does not attract a queue.
+        terrain = {(cell["x"], cell["y"]): cell["type"]
+                   for cell in self.document.get("terrain", [])}
+        farm_tasks = []
+        for cell in self.fields:
+            x, y = cell
+            plot = self.plots.get(f"{x},{y}", {})
+            seed = plot.get("seed")
+            action = None
+            priority = 2
+            if seed == "wheat":
+                mature = (plot.get("maturesAt") is not None
+                          and (now + self.clock_offset) * 1000 >= plot["maturesAt"])
+                if mature:
+                    if self.quantity("scythe"):
+                        action, priority = "harvest", 0
+                elif not plot.get("watered") and self.quantity("water"):
+                    action, priority = "water", 0
+            elif not seed:
+                ground = terrain.get(cell, "grass")
+                if (plot.get("tilled") or ground == "soil") and self.quantity("wheat_seed"):
+                    action = "seed"
+                elif ground == "grass" and self.quantity("hoe"):
+                    action = "hoe"
+            if action:
+                px, py = (x + .5) * self.tile, (y + .5) * self.tile
+                distance = math.hypot(px - self.x, py - self.y)
+                farm_tasks.append((priority, distance, y, x, cell, action))
+
+        if farm_tasks:
+            _, _, _, _, self.field, action = min(farm_tasks)
+            x, y = self.field
+            self.phase = "walking_to_field"
+            move = self._move(((x + .5) * self.tile, (y + .5) * self.tile), dt)
+            if move["moving"]:
+                return [move]
+            self.last_error = None
+            return [move, self._plot_action(action, now)]
+
+        threshers = [obj for obj in self.document.get("objects", [])
+                     if obj["type"] == "thresher" and obj["id"] not in self.occupied_machines]
+        if self.quantity("wheat") and threshers:
             machine = min(threshers, key=lambda obj: math.hypot(obj["x"] * self.tile - self.x,
                           obj["y"] * self.tile - self.tile / 2 - self.y))
             self.phase = "walking_to_machine"
@@ -191,36 +246,33 @@ class WheatFarmer:
                 return [move]
             job_id = uuid.uuid4().hex
             self.job = {"id": job_id, "machine_id": machine["id"], "machine": dict(machine),
-                        "sent_at": now, "last_sent": now, "awaiting_ack": True}
+                        "sent_at": now, "last_sent": now}
             self.phase = "threshing"
             return [move, {"type": "machine", "action": "start", "machine_id": machine["id"], "job_id": job_id}]
-        if self.field is None:
+
+        # No field action is currently possible and the machines are busy (or
+        # there is no wheat to process). Drift back to an assigned plot instead
+        # of standing in the machine approach lane.
+        if self.fields:
+            self.field = min(self.fields, key=lambda cell: math.hypot(
+                (cell[0] + .5) * self.tile - self.x,
+                (cell[1] + .5) * self.tile - self.y))
+            x, y = self.field
+            target = ((x + .5) * self.tile, (y + .5) * self.tile)
+            if math.hypot(target[0] - self.x, target[1] - self.y) > 2:
+                self.phase = "growing" if self.plots.get(f"{x},{y}", {}).get("seed") else "waiting_field"
+                return [self._move(target, dt)]
+
+        if not self.fields:
             self.phase = "waiting_field"
-            return []
-        x, y = self.field
-        plot = self.plots.get(f"{x},{y}", {})
-        if plot.get("seed"):
-            if not plot.get("watered"):
-                action = "water"
-            elif plot.get("maturesAt") is not None and (now + self.clock_offset) * 1000 >= plot["maturesAt"]:
-                action = "harvest"
-            else:
-                self.phase = "growing"
-                return []
+        elif any(self.plots.get(f"{x},{y}", {}).get("seed") == "wheat" for x, y in self.fields):
+            self.phase = "growing"
         elif not self.quantity("wheat_seed"):
             self.phase = "waiting_seeds"
-            return []
         else:
-            terrain = next((cell["type"] for cell in self.document.get("terrain", [])
-                            if (cell["x"], cell["y"]) == self.field), "grass")
-            action = "seed" if plot.get("tilled") or terrain == "soil" else "hoe"
-        tool = {"hoe": "hoe", "seed": "wheat_seed", "water": "water", "harvest": "scythe"}[action]
-        if not self.quantity(tool):
             self.phase = "waiting_tools"
-            return []
-        self.phase = "walking_to_field"
-        move = self._move(((x + .5) * self.tile, (y + .5) * self.tile), dt)
-        if move["moving"]:
-            return [move]
-        self.last_error = None
-        return [move, self._plot_action(action, now)]
+        return []
+
+    def step(self, now: float, dt: float) -> list[dict[str, Any]]:
+        """Compatibility alias; new runtime code calls decide()."""
+        return self.decide(now, dt)

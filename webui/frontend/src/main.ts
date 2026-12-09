@@ -6,7 +6,7 @@ import { MapRenderer } from './map-renderer';
 import { DEFAULT_MAP, type MapDocument, type MapObject } from './map-model';
 import woodWallUrl from './assets/wood-wall.png';
 import { machineTextures } from './machine-assets';
-import { MachineInteraction, MachinePanel, nearestMachine, machineAtPoint, isMachineType, machineDefinitions, type MachineEvent, type HoldSource } from './machine-interaction';
+import { MachineInteraction, MachinePanel, nearestMachine, machineAtPoint, isMachineType, machineDefinitions, type MachineEvent, type MachineSnapshot, type HoldSource } from './machine-interaction';
 import { InventoryUI } from './inventory';
 import { Hotbar } from './hotbar';
 import { plotActionFor, machineInputError, itemQuantity } from './hotbar-model';
@@ -32,6 +32,7 @@ function skinFrame(id: string, facing = 'down', frame = 0) {
 }
 const players = new Map<string, PlayerData>();
 const plots = new Map<string, Plot>();
+const machineTasks = new Map<string, MachineSnapshot>();
 let socket: WebSocket | undefined;
 let playerId = '';
 let connectionId = '';
@@ -97,6 +98,7 @@ function connect() {
   }
   hotbar.setUser(userId);
   sessionReady = false;
+  machineTasks.clear();
   updateModeToggle();
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({ user_id: userId });
@@ -106,7 +108,13 @@ function connect() {
     const data = JSON.parse(event.data);
     if (data.inventory) { hotbar.update(data.inventory); inventoryUI.update(data.inventory); }
     if (data.type === 'machine') {
-      if (data.actorId === playerId) sceneRef?.receiveMachine(data);
+      const prior = machineTasks.get(data.machineId) as MachineEvent | undefined;
+      if (data.state === 'working') {
+        machineTasks.set(data.machineId, { ...data, receivedAt: performance.now() });
+      } else if (prior?.jobId === data.jobId) {
+        machineTasks.delete(data.machineId);
+      }
+      sceneRef?.receiveMachine(data);
       return;
     }
     if (data.type === 'action_result') { notify(data.message); return; }
@@ -164,6 +172,9 @@ function connect() {
       }
       plots.clear();
       Object.values(data.plots as Record<string, Plot>).forEach((plot) => plots.set(`${plot.x},${plot.y}`, plot));
+      machineTasks.clear();
+      Object.entries((data.machineTasks ?? {}) as Record<string, MachineEvent>).forEach(([machineId, task]) =>
+        machineTasks.set(machineId, { ...task, receivedAt: performance.now() }));
       updatePlayers();
       sceneRef?.syncScene();
     }
@@ -391,7 +402,9 @@ class FarmScene extends Phaser.Scene {
     if (!control || this.moving || inventoryUI.isOpen || document.hidden) interaction.cancel();
     interaction.tick(performance.now());
     const nearest = nearestMachine(currentMap, this.player.x, this.player.y);
-    this.machinePanel?.render(nearest, interaction, performance.now(), control && !inventoryUI.isOpen, nearest ? machineInputError(hotbar.selection, hotbar.state, machineDefinitions[nearest.type as keyof typeof machineDefinitions].input) : undefined);
+    this.machinePanel?.render(nearest, interaction, nearest ? machineTasks.get(nearest.id) : undefined,
+      performance.now(), control && !inventoryUI.isOpen,
+      nearest ? machineInputError(hotbar.selection, hotbar.state, machineDefinitions[nearest.type as keyof typeof machineDefinitions].input) : undefined);
   }
 
   private useHeldItem(target = this.targetTile()) {
