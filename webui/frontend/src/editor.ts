@@ -3,7 +3,8 @@ import './editor.css';
 import atlasUrl from './assets/farm-atlas.png';
 import atlasDataUrl from './assets/farm-atlas.json?url';
 import woodWallUrl from './assets/wood-wall.png';
-import thresherUrl from './assets/thresher.png';
+import { machineTextures } from './machine-assets';
+import { isMachineType } from './machine-interaction';
 import assemblies from './assets/assemblies.json';
 import { catalog, DEFAULT_MAP, cloneMap, insideMap, readMap, validateMap, type MapDocument, type MapObject, type MapResponse, type ObjectKind, type TerrainKind } from './map-model';
 import { MapRenderer, objectBounds } from './map-renderer';
@@ -321,7 +322,7 @@ class EditorScene extends Phaser.Scene {
   constructor() { super('map-editor'); }
   preload() {
     this.load.atlas('farm', atlasUrl, atlasDataUrl);
-    this.load.image('thresher', thresherUrl);
+    for (const [type, url] of Object.entries(machineTextures)) this.load.image(type, url);
     this.load.spritesheet('wood-wall', woodWallUrl, { frameWidth: 32, frameHeight: 48 });
     this.load.on('loaderror', () => notify('部分素材加载失败，请刷新页面重试', true));
   }
@@ -472,9 +473,9 @@ class EditorScene extends Phaser.Scene {
   private paintThumbnails() {
     const source = this.textures.get('farm').getSourceImage() as HTMLImageElement;
     const drawFrame = (context: CanvasRenderingContext2D, name: string, x: number, y: number) => {
-      const standalone = name === 'thresher';
-      const frame = this.textures.getFrame(standalone ? 'thresher' : 'farm', standalone ? undefined : name);
-      const image = standalone ? this.textures.get('thresher').getSourceImage() as HTMLImageElement : source;
+      const standalone = isMachineType(name);
+      const frame = this.textures.getFrame(standalone ? name : 'farm', standalone ? undefined : name);
+      const image = standalone ? this.textures.get(name).getSourceImage() as HTMLImageElement : source;
       context.drawImage(image, frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight, x, y, frame.cutWidth, frame.cutHeight);
     };
     document.querySelectorAll<HTMLCanvasElement>('.material canvas').forEach((canvas) => {

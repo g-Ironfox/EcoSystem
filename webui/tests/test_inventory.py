@@ -74,7 +74,7 @@ class InventoryIntegrationTests(unittest.TestCase):
         env = cls.database.env
         # Only the isolated test process grows crops faster; production stays 60s.
         cls.server = subprocess.Popen(
-            [sys.executable, "-c", f"import main, machines, uvicorn; main.GROWTH_SECONDS = 1; machines.DURATION_MS = 1000; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
+            [sys.executable, "-c", f"import main, machines, uvicorn; main.GROWTH_SECONDS = 1; [definition.update(durationMs=1000) for definition in machines.RULES.values() if isinstance(definition, dict)]; uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
             cwd=Path(__file__).resolve().parents[1], env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )

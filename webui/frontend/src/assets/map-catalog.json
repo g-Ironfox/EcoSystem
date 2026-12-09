@@ -78,5 +78,17 @@
   "thresher": {
     "name": "脱粒机",
     "group": "建筑"
+  },
+  "stone-mill": {
+    "name": "石磨",
+    "group": "建筑"
+  },
+  "prep-board": {
+    "name": "案板",
+    "group": "建筑"
+  },
+  "oven": {
+    "name": "烤炉",
+    "group": "建筑"
   }
 }

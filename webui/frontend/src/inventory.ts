@@ -5,6 +5,9 @@ import wheatSeedIcon from './assets/icon-wheat-seed.png';
 import woodIcon from './assets/icon-wood.png';
 import stoneIcon from './assets/icon-stone.png';
 import strawIcon from './assets/icon-straw.png';
+import flourIcon from './assets/icon-flour.png';
+import doughIcon from './assets/icon-dough.png';
+import breadIcon from './assets/icon-bread.png';
 
 type Item = { name: string; category: string; description: string };
 type SeedId = 'turnip_seed' | 'wheat_seed';
@@ -30,8 +33,8 @@ export class SeedSelection {
 
 type Slot = { itemId: string; quantity: number } | null;
 export type InventoryState = { capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
-const ICONS: Record<string, string> = { turnip_seed: seedIcon, turnip: turnipIcon, wheat_seed: wheatSeedIcon, wheat: wheatIcon, wood: woodIcon, stone: stoneIcon, straw: strawIcon };
-const CATEGORIES: Record<string, string> = { seeds: '种子', crops: '收获', materials: '材料' };
+const ICONS: Record<string, string> = { turnip_seed: seedIcon, turnip: turnipIcon, wheat_seed: wheatSeedIcon, wheat: wheatIcon, wood: woodIcon, stone: stoneIcon, straw: strawIcon, flour: flourIcon, dough: doughIcon, bread: breadIcon };
+const CATEGORIES: Record<string, string> = { seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
 
 export class InventoryUI {
   private state: InventoryState | undefined;

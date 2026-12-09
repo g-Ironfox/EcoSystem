@@ -41,9 +41,9 @@ function client(mode = 'observer') {
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestThresher', 'thresherAtPoint', 'SeedSelection', 'turnipSeedIcon', 'wheatSeedIcon',
+  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'SeedSelection', 'turnipSeedIcon', 'wheatSeedIcon', 'isMachineType', 'machineDefinitions',
     mainJs + '\nreturn { FarmScene, send, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
-    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestThresher, machineModel.thresherAtPoint, SeedSelection, '', '');
+    { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, SeedSelection, '', '', machineModel.isMachineType, machineModel.machineDefinitions);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
   scene.player = { x: 256, y: 192, setPosition(x, y) { this.x = x; this.y = y; },
@@ -105,3 +105,59 @@ test('tool input uses terrain guards before sending and accepts saved soil direc
   c.scene.useTool({ x: 20, y: 20 });
   assert.deepEqual(c.socket.sent, [{ type: 'plot', x: 20, y: 20, action: 'hoe' }]);
 });
+
+
+// Exercise the real panel renderer against the selectors present in the shipped HTML.
+const gameHtml = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+function machinePanelRoot() {
+  const markup = gameHtml.match(/<section[^>]+id="machine-panel"[^>]*>([\s\S]*?)<\/section>/)[1];
+  const elements = new Map();
+  return {
+    hidden: true,
+    classList: { toggle() {} },
+    querySelector(selector) {
+      const attribute = selector.startsWith('[') ? selector.slice(1, -1) : null;
+      const present = attribute ? new RegExp(`\\b${attribute}(?:[\\s=>])`).test(markup)
+        : selector.startsWith('.') ? new RegExp(`class="[^"]*\\b${selector.slice(1)}\\b`).test(markup)
+        : markup.includes(`<${selector} `);
+      if (!present) return null;
+      if (!elements.has(selector)) elements.set(selector, { textContent: '', value: 0, src: '' });
+      return elements.get(selector);
+    },
+  };
+}
+
+for (const type of Object.keys(machineModel.machineDefinitions)) {
+  test(`${type} panel allows continued movement and leaving machine range`, () => {
+    const c = client('player');
+    c.welcome('player');
+    const machine = { id: 'machine', type, x: 8, y: 8 };
+    c.setMap({ terrain: [], objects: [machine] });
+    const root = machinePanelRoot();
+    c.scene.machineInteraction = new machineModel.MachineInteraction(c.send, () => {});
+    c.scene.machinePanel = new machineModel.MachinePanel(root, Object.fromEntries(Object.keys(machineModel.machineDefinitions).map(type => [type, type + '.png'])));
+    for (let frame = 0; frame < 10; frame++) c.scene.update(frame * 16, 16);
+    assert.equal(root.hidden, false);
+    assert.ok(c.scene.player.x > 256);
+    assert.match(root.querySelector('[data-machine-recipe]').textContent, ({ thresher: /麦秆/, 'stone-mill': /面粉/, 'prep-board': /面团/, oven: /面包/ })[type]);
+    for (let frame = 10; frame < 70; frame++) c.scene.update(frame * 16, 16);
+    assert.equal(root.hidden, true);
+    assert.ok(c.scene.player.x > 350);
+    assert.ok(c.socket.sent.some(message => message.type === 'move'));
+  });
+
+  test(`${type} processing cancels when the player moves away`, () => {
+    const c = client('player');
+    c.welcome('player');
+    const machine = { id: 'machine', type, x: 8, y: 8 };
+    c.setMap({ terrain: [], objects: [machine] });
+    const interaction = new machineModel.MachineInteraction(c.send, () => {});
+    c.scene.machineInteraction = interaction;
+    c.scene.machinePanel = new machineModel.MachinePanel(machinePanelRoot(), Object.fromEntries(Object.keys(machineModel.machineDefinitions).map(type => [type, type + '.png'])));
+    interaction.start(machine, 'keyboard', performance.now(), 'moving-job');
+    c.scene.update(0, 16);
+    assert.equal(interaction.job, undefined);
+    assert.ok(c.scene.player.x > 256);
+    assert.ok(c.socket.sent.some(message => message.type === 'machine' && message.action === 'cancel'));
+  });
+}

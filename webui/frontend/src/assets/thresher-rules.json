@@ -1,13 +1,46 @@
 {
-  "durationMs": 10000,
+  "rangePixels": 64,
   "heartbeatMs": 200,
   "holdTimeoutMs": 1000,
-  "rangePixels": 64,
-  "input": {
-    "wheat": 1
+  "thresher": {
+    "name": "脱粒机",
+    "durationMs": 10000,
+    "input": {
+      "wheat": 1
+    },
+    "output": {
+      "wheat_seed": 2,
+      "straw": 1
+    }
   },
-  "output": {
-    "wheat_seed": 2,
-    "straw": 1
+  "stone-mill": {
+    "name": "石磨",
+    "durationMs": 10000,
+    "input": {
+      "wheat_seed": 2
+    },
+    "output": {
+      "flour": 1
+    }
+  },
+  "prep-board": {
+    "name": "案板",
+    "durationMs": 10000,
+    "input": {
+      "flour": 1
+    },
+    "output": {
+      "dough": 1
+    }
+  },
+  "oven": {
+    "name": "烤炉",
+    "durationMs": 15000,
+    "input": {
+      "dough": 1
+    },
+    "output": {
+      "bread": 1
+    }
   }
 }

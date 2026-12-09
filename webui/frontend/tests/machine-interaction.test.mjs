@@ -5,7 +5,7 @@ import ts from 'typescript';
 const source = (await readFile(new URL('../src/machine-interaction.ts', import.meta.url), 'utf8'))
   .replace("import rules from './assets/thresher-rules.json';", `const rules = ${await readFile(new URL('../src/assets/thresher-rules.json', import.meta.url), 'utf8')};`);
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } });
-const { MachineInteraction, nearestThresher, thresherAtPoint } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputText).toString('base64')}`);
+const { MachineInteraction, nearestThresher, thresherAtPoint, machineDefinitions } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputText).toString('base64')}`);
 const machine = { id: 'mill', type: 'thresher', x: 10.5, y: 8 };
 function client() {
   const sent = [], messages = [];
@@ -63,3 +63,18 @@ test('machine hit testing and reach follow the same bottom-centre map anchor', (
   assert.equal(thresherAtPoint(map, 336, 240), machine);
   assert.equal(thresherAtPoint(map, 336, 256), undefined);
 });
+
+for (const type of ['prep-board', 'oven']) {
+  test(`${type} uses its recipe duration and waits for server completion`, () => {
+    const { interaction } = client();
+    const station = { ...machine, type };
+    const definition = machineDefinitions[type];
+    interaction.start(station, 'keyboard', 0, 'bakery');
+    assert.equal(interaction.job.duration, definition.durationMs);
+    interaction.receive({ machineId: station.id, jobId: 'bakery', state: 'working', elapsedMs: definition.durationMs - 50 }, 200);
+    assert.ok(interaction.progress(500) < 1);
+    interaction.receive({ machineId: station.id, jobId: 'bakery', state: 'complete' }, 500);
+    assert.equal(interaction.progress(500), 1);
+    assert.equal(interaction.completion.machine.type, type);
+  });
+}

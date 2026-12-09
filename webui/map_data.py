@@ -63,9 +63,9 @@ class MapSave(MapModel):
 DEFAULT_MAP = MapDocument.model_validate_json((ASSET_DIR / "default-map.json").read_text(encoding="utf-8")).model_dump()
 
 
-def with_starter_thresher(document):
-    """Add the prototype once while preserving saved map contents and prop footprints."""
-    if any(obj["type"] == "thresher" for obj in document["objects"]) or len(document["objects"]) >= 1500:
+def with_starter_machine(document, machine_type, machine_id, target=(10, 7)):
+    """Place one starter machine without overwriting saved map contents."""
+    if any(obj["type"] == machine_type for obj in document["objects"]) or len(document["objects"]) >= 1500:
         return document
     assemblies = json.loads((ASSET_DIR / "assemblies.json").read_text(encoding="utf-8"))
     occupied = set()
@@ -77,17 +77,30 @@ def with_starter_thresher(document):
         occupied.update((x, y) for x in range(math.floor(left), math.ceil(left + width / 32))
                         for y in range(math.floor(top), math.ceil(top + height / 32)))
     terrain = {(cell["x"], cell["y"]) for cell in document["terrain"]}
-    candidates = sorted(((x, y) for y in range(1, 46) for x in range(1, 71)), key=lambda cell: (cell[0] - 10) ** 2 + (cell[1] - 7) ** 2)
+    candidates = sorted(((x, y) for y in range(1, 46) for x in range(1, 71)), key=lambda cell: (cell[0] - target[0]) ** 2 + (cell[1] - target[1]) ** 2)
     location = next((cell for cell in candidates if cell not in occupied and cell not in terrain), None)
     if location is None:
         return document
     result = deepcopy(document)
     ids = {obj["id"] for obj in result["objects"]}
-    machine_id = "starter-thresher"
+    unique_id = machine_id
     suffix = 1
-    while machine_id in ids:
-        machine_id = f"starter-thresher-{suffix}"
+    while unique_id in ids:
+        unique_id = f"{machine_id}-{suffix}"
         suffix += 1
     x, y = location
-    result["objects"].append({"id": machine_id, "type": "thresher", "x": x + .5, "y": y + 1})
+    result["objects"].append({"id": unique_id, "type": machine_type, "x": x + .5, "y": y + 1})
     return result
+
+
+def with_starter_thresher(document):
+    return with_starter_machine(document, "thresher", "starter-thresher", (10, 7))
+
+
+def with_starter_stone_mill(document):
+    return with_starter_machine(document, "stone-mill", "starter-stone-mill", (8, 7))
+
+
+def with_starter_bakery(document):
+    document = with_starter_machine(document, "prep-board", "starter-prep-board", (6, 7))
+    return with_starter_machine(document, "oven", "starter-oven", (5, 7))

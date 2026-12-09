@@ -22,16 +22,16 @@
       <main class="layout">
         <section class="game-column" aria-label="农场游戏">
           <div class="game-frame"><div id="game"></div>
-            <section class="machine-panel" id="machine-panel" aria-label="脱粒机交互" hidden>
+            <section class="machine-panel" id="machine-panel" aria-label="机器交互" hidden>
               <img class="machine-portrait" src="/src/assets/thresher.png" alt="" />
               <div class="machine-content">
                 <div class="machine-heading"><strong data-machine-label>脱粒机</strong><span data-machine-percent>0%</span></div>
-                <p class="machine-recipe">小麦 ×1 <span>→</span> 小麦种子 ×2 ＋ 麦秆 ×1</p>
-                <progress max="100" value="0" aria-label="脱粒进度"></progress>
+                <p class="machine-recipe" data-machine-recipe>小麦 ×1 <span>→</span> 小麦种子 ×2 ＋ 麦秆 ×1</p>
+                <progress max="100" value="0" aria-label="加工进度"></progress>
                 <p class="machine-hint" data-machine-hint>按住空格或长按机器 10 秒 · 满格后产出</p>
               </div>
             </section><div class="toast" id="toast" aria-live="polite"></div></div>
-          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用工具</span><span>靠近脱粒机，按住空格加工</span></div>
+          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用工具</span><span>靠近机器，按住空格加工</span></div>
         </section>
         <aside class="side-panel" id="farm-panel">
           <div class="panel-heading"><div><span class="eyebrow">你的农场</span><h1>向日葵农场</h1></div><button class="icon-button" id="copy-room" title="复制房间链接" aria-label="复制房间链接">⧉</button></div>
@@ -48,7 +48,7 @@
           <div class="section-label inventory-label"><span>随身物品</span><button class="text-button" id="clear-farm">重置农田</button></div>
           <div class="inventory" id="inventory-preview" aria-live="polite">正在读取背包…</div>
           <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
-          <div class="farm-note"><span>✦</span><p>开垦 → 播种 → 浇水，等待 60 秒后按 4 收获。带上小麦，靠近脱粒机按住空格 10 秒，可得到种子和麦秆。按 B 查看背包。</p></div>
+          <div class="farm-note"><span>✦</span><p>开垦 → 播种 → 浇水，等待 60 秒后按 4 收获。带上小麦，靠近脱粒机按住空格 10 秒，可得到种子和麦秆；带上小麦种子，靠近石磨按住空格 10 秒，可磨成面粉。案板制作面团（10 秒），烤炉烤成面包（15 秒）。按 B 查看背包。</p></div>
           <footer>小小农场 · 一起慢慢长大 <a href="/editor.html" target="_blank" rel="noopener">地图编辑器 ↗</a><a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
         </aside>
       </main>
@@ -56,7 +56,7 @@
     <dialog id="inventory-dialog" class="inventory-dialog" aria-labelledby="inventory-title" aria-describedby="inventory-status">
       <header class="backpack-heading"><div><span class="eyebrow">随身收纳 · LITTLE ACRE</span><h2 id="inventory-title">我的背包</h2></div><button class="icon-button" id="close-inventory" aria-label="关闭背包" autofocus>×</button></header>
       <p class="backpack-status" id="inventory-status" aria-live="polite">正在读取背包…</p>
-      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
+      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
       <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
       <div class="inventory-detail" id="inventory-detail">选择一件物品，查看它的用途。</div>
       <footer class="backpack-footer"><span>物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>

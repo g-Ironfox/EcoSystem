@@ -1,20 +1,28 @@
 import rules from './assets/thresher-rules.json';
+type MachineDefinition = { name: string; durationMs: number; input: Record<string, number>; output: Record<string, number> };
+export const machineDefinitions = { thresher: rules.thresher, 'stone-mill': rules['stone-mill'], 'prep-board': rules['prep-board'], oven: rules.oven } satisfies Record<string, MachineDefinition>;
 import type { MapDocument, MapObject } from './map-model';
 
 export type HoldSource = 'keyboard' | 'pointer';
-export type MachineEvent = { jobId: string; machineId: string; state: 'working' | 'complete' | 'cancelled' | 'error'; elapsedMs?: number; durationMs?: number; message?: string };
+export type MachineType = keyof typeof machineDefinitions;
+export function isMachineType(type: string): type is MachineType { return Object.hasOwn(machineDefinitions, type); }
+export type MachineEvent = { jobId: string; machineId: string; machineType?: MachineType; state: 'working' | 'complete' | 'cancelled' | 'error'; elapsedMs?: number; durationMs?: number; message?: string };
 type ActiveJob = { id: string; machine: MapObject; source: HoldSource; elapsed: number; duration: number; acknowledgedAt?: number; sentAt: number; startedAt: number };
 
-export function nearestThresher(map: MapDocument, x: number, y: number) {
-  return (map.objects ?? []).filter(obj => obj.type === 'thresher')
+export function nearestMachine(map: MapDocument, x: number, y: number) {
+  return (map.objects ?? []).filter(obj => isMachineType(obj.type))
     .map(machine => ({ machine, distance: Math.hypot(x - machine.x * 32, y - (machine.y * 32 - 16)) }))
     .filter(entry => entry.distance <= rules.rangePixels).sort((a, b) => a.distance - b.distance)[0]?.machine;
 }
 
-export function thresherAtPoint(map: MapDocument, x: number, y: number) {
-  return (map.objects ?? []).find(obj => obj.type === 'thresher' && x >= obj.x * 32 - 16
+export const nearestThresher = nearestMachine;
+
+export function machineAtPoint(map: MapDocument, x: number, y: number) {
+  return (map.objects ?? []).find(obj => (isMachineType(obj.type)) && x >= obj.x * 32 - 16
     && x < obj.x * 32 + 16 && y >= obj.y * 32 - 32 && y < obj.y * 32);
 }
+
+export const thresherAtPoint = machineAtPoint;
 
 /** Only server acknowledgements can finish a batch; local interpolation stops below 100%. */
 export class MachineInteraction {
@@ -26,7 +34,7 @@ export class MachineInteraction {
   start(machine: MapObject, source: HoldSource, now: number, id = crypto.randomUUID()) {
     if (this.job) return;
     this.completion = undefined;
-    this.job = { id, machine: { ...machine }, source, elapsed: 0, duration: rules.durationMs, sentAt: now, startedAt: now };
+    this.job = { id, machine: { ...machine }, source, elapsed: 0, duration: machineDefinitions[machine.type as MachineType].durationMs, sentAt: now, startedAt: now };
     this.send({ type: 'machine', action: 'start', machine_id: machine.id, job_id: id });
   }
 
@@ -42,7 +50,7 @@ export class MachineInteraction {
     if (!job || event.jobId !== job.id || event.machineId !== job.machine.id) return;
     if (event.state === 'working') {
       job.elapsed = event.elapsedMs ?? 0;
-      job.duration = event.durationMs ?? rules.durationMs;
+      job.duration = event.durationMs ?? machineDefinitions[job.machine.type as MachineType].durationMs;
       job.acknowledgedAt = now;
       return;
     }
@@ -79,13 +87,19 @@ export class MachinePanel {
   private percent: HTMLElement;
   private hint: HTMLElement;
   private label: HTMLElement;
+  private recipe: HTMLElement;
+  private portrait: HTMLImageElement;
 
-  constructor(private root: HTMLElement) {
+  constructor(private root: HTMLElement, private portraits: Record<MachineType, string>) {
     this.progress = root.querySelector('progress')!;
     this.percent = root.querySelector('[data-machine-percent]')!;
     this.hint = root.querySelector('[data-machine-hint]')!;
     this.label = root.querySelector('[data-machine-label]')!;
+    this.recipe = root.querySelector('[data-machine-recipe]')!;
+    this.portrait = root.querySelector<HTMLImageElement>('.machine-portrait')!;
   }
+
+  private itemName(id: string) { return ({wheat:'小麦', wheat_seed:'小麦种子', straw:'麦秆', flour:'面粉', dough:'面团', bread:'面包'} as Record<string,string>)[id] ?? id; }
 
   render(machine: MapObject | undefined, interaction: MachineInteraction, now: number, visible: boolean) {
     this.root.hidden = !visible || !(machine || interaction.job || interaction.completion);
@@ -95,9 +109,17 @@ export class MachinePanel {
     this.percent.textContent = `${Math.floor(progress * 100)}%`;
     this.root.classList.toggle('working', Boolean(interaction.job));
     this.root.classList.toggle('complete', Boolean(interaction.completion));
-    this.label.textContent = interaction.completion ? '脱粒完成' : interaction.job ? '正在脱粒' : '脱粒机';
-    this.hint.textContent = interaction.completion ? '产物已放入背包 · 松开后可再次操作'
-      : interaction.job ? '继续按住 · 松开或移动会中断'
-      : `按住空格或长按机器 ${rules.durationMs / 1000} 秒 · 满格后产出`;
+    const type = (interaction.job?.machine.type ?? interaction.completion?.machine.type ?? machine?.type ?? 'thresher') as MachineType;
+    const definition = machineDefinitions[type];
+    const finished = Boolean(interaction.completion);
+    const working = Boolean(interaction.job);
+    const name = definition.name;
+    this.label.textContent = finished ? `${name}完成` : working ? `正在使用${name}` : name;
+    this.recipe.textContent = `${Object.entries(definition.input).map(([id, n]) => `${this.itemName(id)} ×${n}`).join(' ＋ ')}　→　${Object.entries(definition.output).map(([id, n]) => `${this.itemName(id)} ×${n}`).join(' ＋ ')}`;
+    this.portrait.src = this.portraits[type];
+    const duration = definition.durationMs;
+    this.hint.textContent = finished ? '产物已放入背包 · 松开后可再次操作'
+      : working ? '继续按住 · 松开或移动会中断'
+      : `按住空格或长按机器 ${duration / 1000} 秒 · 满格后产出`;
   }
 }

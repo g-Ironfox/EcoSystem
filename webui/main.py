@@ -21,11 +21,11 @@ from psycopg import sql
 
 from database import db_session, execute
 from positions import PositionWriter
-from map_data import DEFAULT_MAP, MapSave, with_starter_thresher
+from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
-from inventory import GROWTH_SECONDS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots
+from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots
 
-from machines import MachineError, RECIPE, advance_job, job_event, start_job
+from machines import MACHINE_TYPES, MachineError, advance_job, job_event, machine_rules, start_job
 
 LOG = logging.getLogger(__name__)
 
@@ -102,13 +102,18 @@ def initialize_database() -> None:
                 ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
         execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
-        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("starter-thresher-v1",)).fetchone()
-        if migration:
-            row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
-            document = json.loads(row["body"])
-            upgraded = with_starter_thresher(document)
-            if upgraded != document:
-                execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s", (json.dumps(upgraded, ensure_ascii=False), utc_now(), "main"))
+        for name, upgrade in [
+            ("starter-thresher-v1", with_starter_thresher),
+            ("starter-stone-mill-v1", with_starter_stone_mill),
+            ("starter-bakery-v1", with_starter_bakery),
+        ]:
+            migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", (name,)).fetchone()
+            if migration:
+                row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
+                document = json.loads(row["body"])
+                upgraded = upgrade(document)
+                if upgraded != document:
+                    execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s", (json.dumps(upgraded, ensure_ascii=False), utc_now(), "main"))
 
 
 @app.on_event("startup")
@@ -506,11 +511,11 @@ async def apply_machine_action(room_id, player, message, source):
     action = message.get("action")
     try:
         if not job_id or not machine_id or action not in {"start", "hold", "cancel"}:
-            raise MachineError("无效的脱粒机操作")
+            raise MachineError("无效的机器操作")
         if action == "start":
             if job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
                 candidate = start_job(load_map()["map"], player, machine_id, job_id, source, time.monotonic())
-                user_inventory(user_id, changes=RECIPE, preview=True)
+                user_inventory(user_id, changes=candidate.recipe, preview=True)
                 jobs[user_id] = job = candidate
         elif job is None or (job.job_id, job.machine_id, job.source) != (job_id, machine_id, source):
             raise MachineError("这次操作已结束，请重新按住交互")
@@ -518,10 +523,12 @@ async def apply_machine_action(room_id, player, message, source):
             jobs.pop(user_id, None)
             event = job_event(job, "cancelled")
         elif action == "hold" and advance_job(job, load_map()["map"], player, time.monotonic()):
-            inventory = user_inventory(user_id, changes=RECIPE)
+            inventory = user_inventory(user_id, changes=job.recipe)
             # Remove before broadcasting: duplicate completion requests cannot grant twice.
             jobs.pop(user_id, None)
-            event = job_event(job, "complete", "脱粒完成：小麦种子 ×2、麦秆 ×1 已放入背包")
+            definition = machine_rules(job.machine_type)
+            outputs = "、".join(f"{ITEMS[item]['name']} ×{amount}" for item, amount in definition["output"].items())
+            event = job_event(job, "complete", f"{definition['name']}完成：{outputs} 已放入背包")
             await broadcast(room_id, event)
             await sync_inventory(user_id)
             return {**event, "inventory": inventory}
@@ -549,7 +556,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         job = room["machine_jobs"].get(player["userId"])
         if job and (player["moving"] or (player["x"], player["y"]) != (job.x, job.y)):
             room["machine_jobs"].pop(player["userId"], None)
-            await broadcast(room_id, job_event(job, "cancelled", "已中断脱粒，小麦没有消耗"))
+            await broadcast(room_id, job_event(job, "cancelled", f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
         position_writer.queue(room_id, player)
         await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
         return {"player": player}
@@ -586,9 +593,12 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         if not isinstance(action, str) or action not in ACTIONS:
             raise HTTPException(400, "Unknown plot action")
         document = load_map()["map"]
-        if any(obj["type"] == "thresher" and obj["x"] - .5 <= x + .5 < obj["x"] + .5
-               and obj["y"] - 1 <= y + .5 < obj["y"] for obj in document["objects"]):
-            raise HTTPException(409, "脱粒机占用了这块土地，请靠近后按住空格操作")
+        occupied_machine = next((obj for obj in document["objects"] if obj["type"] in MACHINE_TYPES
+                                 and obj["x"] - .5 <= x + .5 < obj["x"] + .5
+                                 and obj["y"] - 1 <= y + .5 < obj["y"]), None)
+        if occupied_machine:
+            name = machine_rules(occupied_machine["type"])["name"]
+            raise HTTPException(409, f"{name}占用了这块土地，请靠近后按住空格操作")
         terrain = terrain_at(document, x, y)
         try:
             transition = interact(terrain, room["plots"].get(key, {"x": x, "y": y}), action,
