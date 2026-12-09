@@ -46,9 +46,9 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 ## NPC 住民
 
-十二位原有 NPC 已重新接入，`NPC_COUNT` 默认值为 `12`，每位住民由独立线程控制并在农场随机走动。
+十二位原有 NPC 已重新接入，`NPC_COUNT` 默认值为 `12`，每位住民由独立线程控制，自动循环种植小麦、浇水、收割、脱粒，再用产出的种子续种。
 
-独立的 Python NPC 服务通过 WebSocket 接入游戏：一位住民对应一个控制线程，支持随机走动、断线重连与正常退出。十二位角色名单在 `npc/behavior.py`，后端首次建档名单在 `webui/residents.json`。
+独立的 Python NPC 服务通过 WebSocket 接入游戏：一位住民对应一个控制线程，支持各自地块的自动种麦、机器持续交互、断线重连与正常退出。十二位角色名单在 `npc/behavior.py`，后端首次建档名单在 `webui/residents.json`。
 
 容器继续使用固定名称的 `net_bridge` 网络；`npc_aaagora` 通过 `ws://webui_aaagora:8000` 与游戏通信。
 

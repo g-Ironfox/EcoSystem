@@ -21,6 +21,7 @@ from websockets.sync.client import connect
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from npc.service import NpcService, Settings
 from npc.behavior import Resident
+from npc.farming import WheatFarmer
 from webui.test_support import PostgresTestDatabase
 
 TEST_RESIDENTS = (Resident("test-one", "测试住民一"), Resident("test-two", "测试住民二"))
@@ -42,7 +43,8 @@ class NpcIntegrationTests(unittest.TestCase):
         env = cls.database.env
         cls.server = subprocess.Popen(
             [sys.executable, "-c",
-             "import main, uvicorn; "
+             "import main, machines, uvicorn; "
+             "main.GROWTH_SECONDS = 0.25; machines.RULES['thresher']['durationMs'] = 600; "
              f"uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"],
             cwd=Path(__file__).resolve().parents[2] / "webui", env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -107,8 +109,9 @@ class NpcIntegrationTests(unittest.TestCase):
                 self.assertEqual(closed.exception.rcvd.code, 1008)
             for payload in ('{', '[]', '{"type":"move","x":"bad"}', '{"type":"move","x":NaN}'):
                 npc.send(payload)
+            x, y = WheatFarmer(welcome, 0, 1).fields[0]
             for action in ("hoe", "seed"):
-                npc.send(json.dumps({"type": "plot", "action": action, "x": 8, "y": 7}))
+                npc.send(json.dumps({"type": "plot", "action": action, "x": x, "y": y}))
                 self.receive_until(npc, lambda m: m["type"] == "plot")
             inventory = self.receive_until(npc, lambda m: m["type"] == "inventory")["inventory"]
             self.assertEqual(next(s["quantity"] for s in inventory["slots"] if s and s["itemId"] == "turnip_seed"), 11)
@@ -152,6 +155,47 @@ class NpcIntegrationTests(unittest.TestCase):
             self.assertTrue(all(not c.is_alive() for c in service.controllers))
             self.receive_until(observer, lambda m: m["type"] == "state" and
                                not any(p["userId"] in {r.id for r in TEST_RESIDENTS} for p in m["players"].values()))
+
+    def test_autonomous_wheat_harvest_thresher_and_replant(self):
+        resident = Resident("test-cycle", "测试种麦住民")
+        with patch("npc.service.RESIDENTS", (resident,)):
+            service = NpcService(Settings(game_url=self.ws_base, room=self.room, count=1, speed=200))
+        with self.npc(user_id=resident.id, mode="observer") as observer:
+            welcome = json.loads(observer.recv(timeout=3))
+            initial_seeds = sum(s["quantity"] for s in welcome["inventory"]["slots"]
+                                if s and s["itemId"] == "wheat_seed")
+            service.start()
+            try:
+                completed, actions, errors = 0, [], []
+                final_inventory = None
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    event = json.loads(observer.recv(timeout=3))
+                    if event.get("actorId") == resident.id:
+                        if event["type"] == "plot":
+                            actions.append(event["plot"])
+                        elif event["type"] == "machine":
+                            if event["state"] == "complete":
+                                completed += 1
+                            elif event["state"] == "error":
+                                errors.append(event)
+                    if event["type"] == "inventory" and completed == 2:
+                        final_inventory = event["inventory"]
+                        break
+                self.assertEqual(completed, 2, service.status())
+                self.assertEqual(errors, [])
+                self.assertIsNotNone(final_inventory)
+                totals = {}
+                for item in final_inventory["slots"]:
+                    if item:
+                        totals[item["itemId"]] = totals.get(item["itemId"], 0) + item["quantity"]
+                self.assertEqual(totals["wheat_seed"], initial_seeds + 2)
+                self.assertEqual(totals["straw"], 2)
+                self.assertEqual(totals.get("wheat", 0), 0)
+                self.assertGreaterEqual(sum(p.get("seed") == "wheat" for p in actions), 4)
+                self.assertEqual(len({(p["x"], p["y"]) for p in actions}), 1)
+            finally:
+                service.stop()
 
     def test_workers_reconnect_after_server_restart(self):
         service = NpcService(Settings(game_url=self.ws_base, room=self.room, count=2))

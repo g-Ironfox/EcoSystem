@@ -14,7 +14,8 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from websockets.sync.client import connect
 
-from .behavior import RESIDENTS, RandomWalker, Resident
+from .behavior import RESIDENTS, Resident
+from .farming import WheatFarmer
 
 LOG = logging.getLogger("little-acre.npc")
 
@@ -56,9 +57,11 @@ class Settings:
 
 
 class NpcController(threading.Thread):
-    def __init__(self, resident: Resident, settings: Settings, stop_event: threading.Event):
+    def __init__(self, resident: Resident, settings: Settings, stop_event: threading.Event,
+                 slot: int = 0, residents: int = 1):
         super().__init__(name=f"npc-{resident.id}")
         self.resident, self.settings, self.stop_event = resident, settings, stop_event
+        self.slot, self.residents = slot, residents
         self.rng = random.Random(f"{settings.seed}:{resident.id}")
         self._lock = threading.Lock()
         self._status: dict[str, Any] = {
@@ -81,32 +84,35 @@ class NpcController(threading.Thread):
         return f"{self.settings.game_url.rstrip('/')}/ws/{quote(self.settings.room, safe='')}?{query}"
 
     def _control(self, socket: Any, welcome: dict[str, Any]) -> None:
-        player = welcome["player"]
-        walker = RandomWalker(welcome["world"], player["x"], player["y"], self.rng, self.settings.speed)
-        self._update(connected=True, phase="idle", x=walker.x, y=walker.y, last_error=None,
+        farmer = WheatFarmer(welcome, self.slot, self.residents, self.settings.speed)
+        self._update(connected=True, phase=farmer.phase, x=farmer.x, y=farmer.y, last_error=None,
                      connections=self.status()["connections"] + 1)
         LOG.info("%s joined room %s on %s", self.resident.name, self.settings.room, self.name)
-        period = 1 / self.settings.tick_hz
+        # Machine holds need a reliable cadence even when movement is configured at 1 Hz.
+        period = min(1 / self.settings.tick_hz, farmer.HEARTBEAT_SECONDS)
         previous = time.monotonic()
         deadline = previous
-        last_payload, last_sent = None, 0.0
+        last_move, last_move_sent = None, 0.0
         while not self.stop_event.is_set():
             now = time.monotonic()
             if now >= deadline:
-                payload = walker.step(now - previous)
+                payloads = farmer.step(now, now - previous)
                 previous, deadline = now, now + period
-                # Send movement/phase changes, plus an idle heartbeat every 2 s.
-                if payload != last_payload or now - last_sent >= 2:
+                for payload in payloads:
+                    if payload["type"] == "move":
+                        if payload == last_move and now - last_move_sent < 2:
+                            continue
+                        last_move, last_move_sent = payload, now
                     socket.send(json.dumps(payload))
-                    last_payload, last_sent = payload, now
-                self._update(phase=walker.phase, x=walker.x, y=walker.y)
+                self._update(phase=farmer.phase, x=farmer.x, y=farmer.y,
+                             field=farmer.field, batches=farmer.batches, last_error=farmer.last_error)
             try:
-                # Drain broadcasts while waiting; recv timeouts are safe to retry.
                 incoming = json.loads(socket.recv(timeout=max(0.001, min(deadline - time.monotonic(), 0.2))))
             except TimeoutError:
                 continue
             if incoming.get("type") == "error":
                 raise RuntimeError(incoming.get("message", "Game rejected controller"))
+            farmer.receive(incoming, time.monotonic())
 
     def run(self) -> None:
         delay = 0.5
@@ -139,7 +145,8 @@ class NpcService:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.stop_event = threading.Event()
-        self.controllers = [NpcController(resident, settings, self.stop_event) for resident in RESIDENTS[:settings.count]]
+        self.controllers = [NpcController(resident, settings, self.stop_event, slot, len(RESIDENTS))
+                            for slot, resident in enumerate(RESIDENTS[:settings.count])]
 
     def start(self) -> None:
         for controller in self.controllers:
