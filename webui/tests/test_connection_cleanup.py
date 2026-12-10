@@ -1,6 +1,7 @@
 """Connection revocation and room cleanup survive position-store failures."""
 import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi import WebSocketDisconnect
@@ -162,3 +163,30 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(room["players"])
         self.assertFalse(self.writer.pending)
         flush.assert_not_awaited()
+
+
+    async def test_death_cancels_machine_and_stops_actor_in_every_room(self):
+        room = self.room()
+        other = self.room("other")
+        controller, observer = Socket(), Socket()
+        self.connect(room, controller)
+        self.connect(other, observer, observer=True)
+        job = SimpleNamespace(job_id="batch", actor_id="target", machine_id="oven", machine_type="oven", elapsed_ms=500, duration_ms=15000)
+        room["machine_jobs"]["target"] = job
+        room["machine_tasks"]["batch"] = job
+        watcher = asyncio.create_task(asyncio.Event().wait())
+        room["machine_watchers"]["batch"] = watcher
+        try:
+            with patch.object(main, "user_inventory", return_value={"lifeState": "dead", "satiety": 0}):
+                await main.sync_inventory("target")
+            self.assertTrue(room["players"]["target"]["dead"])
+            self.assertTrue(other["players"]["target"]["dead"])
+            self.assertFalse(room["players"]["target"]["moving"])
+            self.assertFalse(room["machine_jobs"])
+            self.assertFalse(room["machine_tasks"])
+            self.assertTrue(watcher.cancelling())
+            self.assertEqual(controller.messages[-1]["inventory"]["lifeState"], "dead")
+            self.assertEqual(observer.messages[-1]["inventory"]["lifeState"], "dead")
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)

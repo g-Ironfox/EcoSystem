@@ -7,6 +7,10 @@ type User = {
   skin_id: string;
   active: boolean;
   online: boolean;
+  lifeState: 'alive' | 'dead';
+  satiety: number;
+  starvationSeconds: number;
+  starvationLimitSeconds: number;
   created_at: string;
   last_seen: string;
 };
@@ -80,9 +84,17 @@ function render(users: User[]) {
 
     const state = document.createElement('td');
     const badge = document.createElement('span');
-    badge.className = `state-badge ${user.active ? 'enabled' : 'disabled'}`;
-    badge.innerHTML = `<i class="${user.online ? 'online-dot' : 'offline-dot'}"></i>${user.online ? '在线' : user.active ? '可进入' : '已停用'}`;
+    const dead = user.lifeState === 'dead';
+    badge.className = `state-badge ${dead ? 'dead' : user.active ? 'enabled' : 'disabled'}`;
+    badge.innerHTML = `<i class="${user.online ? 'online-dot' : 'offline-dot'}"></i>${dead ? '已死亡' : user.online ? '在线' : user.active ? '可进入' : '已停用'}`;
     state.append(badge);
+    if (!user.active && dead) {
+      const disabled = document.createElement('small'); disabled.textContent = ' · 已停用'; state.append(disabled);
+    }
+    const nutrition = document.createElement('small');
+    nutrition.className = 'nutrition-detail';
+    nutrition.textContent = dead ? '饥饿死亡 · 背包已保留' : user.satiety === 0 ? `极度饥饿 · ${Math.max(0, Math.ceil((user.starvationLimitSeconds - user.starvationSeconds) / 60))} 分钟内死亡` : `饱腹感 ${user.satiety} / 100`;
+    state.append(nutrition);
 
     const created = document.createElement('td'); created.textContent = date(user.created_at);
     const seen = document.createElement('td'); seen.textContent = date(user.last_seen);
@@ -115,7 +127,21 @@ function render(users: User[]) {
     enter.className = 'action-button enter-game';
     enter.textContent = '进入游戏';
     enter.href = `/?user_id=${encodeURIComponent(user.user_id)}`;
-    actions.append(enter, edit, toggle, remove);
+    actions.append(enter);
+    if (dead) {
+      const revive = document.createElement('button');
+      revive.className = 'action-button revive-button'; revive.textContent = '复活';
+      revive.setAttribute('aria-label', `复活 ${user.user_id}`);
+      revive.addEventListener('click', async () => {
+        revive.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(user.user_id)}/revive`, { method: 'POST' });
+          await load(); showStatus('角色已复活，饱腹感已恢复，背包和位置保留');
+        } catch (error) { revive.disabled = false; showStatus((error as Error).message, true); }
+      });
+      actions.append(revive);
+    }
+    actions.append(edit, toggle, remove);
     row.append(identity, state, created, seen, actions);
     return row;
   }));

@@ -206,3 +206,14 @@ body.observer-mode .toast { bottom: 24px; }
   .topbar { padding:0 6px; gap:4px; }
   .header-actions { gap:3px; }
 }
+
+.life-status { position:fixed; z-index:19; top:82px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100vw - 24px); padding:10px 14px; background:#fff0d4f5; border:2px solid #b68a53; color:#805c35; font-size:12px; line-height:1.7; box-shadow:0 3px 10px #263c2933; }
+.life-status[hidden] { display:none; }
+.life-status a { display:block; color:inherit; }
+.life-status[data-state="starving"] a { display:none; }
+.life-status[data-state="dead"] { background:#eae3d8f5; border-color:#897563; color:#665345; }
+.satiety-indicator[data-level="dead"] { background:#e5ded0; color:#746052; }
+.satiety-indicator[data-level="dead"] img { filter:grayscale(1); opacity:.7; }
+.satiety-indicator[data-level="starving"] { border-color:#a5623a; background:#f8dfbd; color:#924e2d; }
+body.dead-mode .machine-panel { display:none; }
+@media (max-width:650px) { .life-status { top:66px; font-size:11px; } }

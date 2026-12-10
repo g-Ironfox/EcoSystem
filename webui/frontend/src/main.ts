@@ -18,7 +18,7 @@ import skins from './assets/skins.json';
 import { RemoteMotion } from './remote-motion';
 import { interactionError, mapWithPlots, plotAt, plotState, type Plot } from './plot-model';
 
-type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean };
+type PlayerData = { id: string; name: string; x: number; y: number; skinId: string; facing?: string; moving?: boolean; dead?: boolean };
 
 const TILE = 32;
 const COLS = 72;
@@ -45,6 +45,7 @@ let userId = new URLSearchParams(location.search).get('user_id')?.trim() ?? '';
 const requestedObserverMode = new URLSearchParams(location.search).get('mode') === 'observer';
 let observerMode = requestedObserverMode;
 let sessionReady = false;
+let characterDead = false;
 document.body.classList.toggle('observer-mode', observerMode);
 let reconnectAllowed = true;
 let userName = '你';
@@ -80,17 +81,29 @@ function notify(text: string) {
   toastTimer = window.setTimeout(() => toast.classList.remove('visible'), 1800);
 }
 
-function updateSatiety(value: number) {
+function updateSatiety(value: number, life?: { lifeState?: string; starvationSeconds?: number; starvationLimitSeconds?: number }) {
   const indicator = document.querySelector<HTMLElement>('#satiety-indicator');
   if (!indicator || !Number.isFinite(value)) return;
-  const label = value >= 70 ? '吃得饱饱' : value >= 40 ? '还不错' : value >= 15 ? '有点饿' : '饿了';
+  const dead = life?.lifeState === 'dead';
+  const starving = !dead && value === 0;
+  const label = dead ? '已死亡' : starving ? '极度饥饿' : value >= 70 ? '吃得饱饱' : value >= 40 ? '还不错' : value >= 15 ? '有点饿' : '饿了';
   const image = indicator.querySelector('img');
   if (image) image.src = value >= 70 ? satietyFull : value >= 40 ? satietyOkay : value >= 15 ? satietyLow : satietyHungry;
   const text = indicator.querySelector('span');
   if (text) text.textContent = label;
-  indicator.dataset.level = value >= 70 ? 'full' : value >= 40 ? 'okay' : value >= 15 ? 'low' : 'hungry';
+  indicator.dataset.level = dead ? 'dead' : starving ? 'starving' : value >= 70 ? 'full' : value >= 40 ? 'okay' : value >= 15 ? 'low' : 'hungry';
   indicator.title = `${label} · 点击查看食物`;
   indicator.setAttribute('aria-label', indicator.title);
+  const status = document.querySelector<HTMLElement>('#life-status');
+  const statusText = document.querySelector<HTMLElement>('#life-status-text');
+  if (status) {
+    status.hidden = !dead && !starving;
+    status.dataset.state = dead ? 'dead' : 'starving';
+  }
+  if (statusText) {
+    const remaining = Math.max(0, Math.ceil((life?.starvationLimitSeconds ?? 600) - (life?.starvationSeconds ?? 0)));
+    statusText.textContent = dead ? '角色已因饥饿死亡，等待控制台复活。' : `极度饥饿：再过 ${Math.floor(remaining / 60)} 分 ${remaining % 60} 秒将死亡，请尽快进食。`;
+  }
 }
 
 function eatFood(itemId: string) {
@@ -101,7 +114,7 @@ function eatFood(itemId: string) {
 }
 
 function canControl() {
-  return sessionReady && !observerMode && reconnectAllowed && socket?.readyState === WebSocket.OPEN;
+  return sessionReady && !observerMode && !characterDead && reconnectAllowed && socket?.readyState === WebSocket.OPEN;
 }
 
 function send(data: object) {
@@ -135,7 +148,13 @@ function connect() {
     if (data.inventory) {
       hotbar.update(data.inventory);
       inventoryUI.update(data.inventory);
-      updateSatiety(data.inventory.satiety);
+      const wasDead = characterDead;
+      characterDead = data.inventory.lifeState === 'dead';
+      inventoryUI.setReadOnly(observerMode || characterDead);
+      hotbar.setReadOnly(observerMode || characterDead);
+      document.body.classList.toggle('dead-mode', characterDead);
+      if (characterDead && !wasDead) sceneRef?.cancelMachine();
+      updateSatiety(data.inventory.satiety, data.inventory);
       if (data.message) notify(data.message);
     }
     if (data.type === 'machine') {
@@ -177,8 +196,8 @@ function connect() {
       observerMode = data.mode === 'observer';
       sessionReady = true;
       document.body.classList.toggle('observer-mode', observerMode);
-      inventoryUI.setReadOnly(observerMode);
-      hotbar.setReadOnly(observerMode);
+      inventoryUI.setReadOnly(observerMode || characterDead);
+      hotbar.setReadOnly(observerMode || characterDead);
       updateModeToggle();
       playerId = data.playerId;
       connectionId = data.connectionId;
@@ -490,7 +509,7 @@ class FarmScene extends Phaser.Scene {
         userName = data.name;
         this.player.setData('skinId', data.skinId);
         (this.player.getByName('label') as Phaser.GameObjects.Text).setY(skinFor(data.skinId).labelOffsetY);
-        (this.player.getByName('label') as Phaser.GameObjects.Text).setText(`${userName}（${observerMode ? '观察中' : '你'}）`);
+        (this.player.getByName('label') as Phaser.GameObjects.Text).setText(`${userName}（${data.dead ? '已死亡' : observerMode ? '观察中' : '你'}）`);
         connectionLabel.textContent = `${userName} · ${observerMode ? '观察中' : '已连接'}`;
         continue;
       }
@@ -500,7 +519,7 @@ class FarmScene extends Phaser.Scene {
         this.actors.set(id, actor);
       }
       actor.setData('skinId', data.skinId);
-      (actor.getByName('label') as Phaser.GameObjects.Text).setText(data.name).setY(skinFor(data.skinId).labelOffsetY);
+      (actor.getByName('label') as Phaser.GameObjects.Text).setText(`${data.name}${data.dead ? ' · 已死亡' : ''}`).setY(skinFor(data.skinId).labelOffsetY);
       let motion = this.remoteMotions.get(id);
       if (!motion) { motion = new RemoteMotion(); this.remoteMotions.set(id, motion); }
       motion.push(data, performance.now());
@@ -540,14 +559,14 @@ class FarmScene extends Phaser.Scene {
     }
     this.updateMachine(control);
     const walkFrame = (moving: boolean) => moving ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
-    this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(this.moving || this.externallyMoving)));
+    this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(!characterDead && (this.moving || this.externallyMoving))));
     for (const [id, actor] of this.actors) {
       const data = players.get(id);
       if (!data) continue;
       const rendered = this.remoteMotions.get(id)?.sample(performance.now()) ?? data;
       actor.setPosition(rendered.x, rendered.y);
       const direction = ['down', 'up', 'left', 'right'].includes(rendered.facing ?? '') ? rendered.facing : 'down';
-      const texture = skinFrame(data.skinId, direction, walkFrame(Boolean(rendered.moving)));
+      const texture = skinFrame(data.skinId, direction, walkFrame(!data.dead && Boolean(rendered.moving)));
       (actor.getByName('body') as Phaser.GameObjects.Image).setTexture('farm', texture);
       actor.setDepth(actor.y + 20);
     }

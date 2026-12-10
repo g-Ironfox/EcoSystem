@@ -21,7 +21,7 @@ function client(mode = 'observer') {
   const elements = new Map();
   const element = selector => {
     if (!elements.has(selector)) elements.set(selector, {
-      textContent: '', addEventListener() {}, setAttribute() {},
+      textContent: '', dataset: {}, querySelector: nested => element(selector + ' ' + nested), addEventListener() {}, setAttribute() {},
       classList: { toggle() {}, add() {}, remove() {} },
     });
     return elements.get(selector);
@@ -51,7 +51,7 @@ function client(mode = 'observer') {
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
   const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
-    mainJs + '\nreturn { FarmScene, send, hotbar, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
+    "const satietyFull='full', satietyOkay='okay', satietyLow='low', satietyHungry='hungry';\n" + mainJs + '\nreturn { FarmScene, send, hotbar, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
     { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, Hotbar, handModel.plotActionFor, handModel.machineInputError, handModel.itemQuantity, machineModel.isMachineType, machineModel.machineDefinitions);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
@@ -254,4 +254,23 @@ test('equipment can move to any slot and cannot act without backpack ownership',
   c.hotbar.model.clear(7);
   c.scene.useHeldItem({ x: 21, y: 20 });
   assert.equal(c.socket.sent.length, 1);
+});
+
+
+test('death stops control and revival restores it on the existing connection', () => {
+  const c = client('player');
+  c.welcome('player');
+  const inventory = { slots: [{ itemId: 'hoe', quantity: 1 }], items: itemDefinitions, satiety: 0, lifeState: 'dead', starvationSeconds: 600, starvationLimitSeconds: 600 };
+  c.socket.message({ type: 'inventory', inventory });
+  const before = c.scene.player.x;
+  c.scene.update(0, 16);
+  c.send({ type: 'eat', item_id: 'bread' });
+  assert.equal(c.scene.player.x, before);
+  assert.equal(c.socket.sent.length, 0);
+  assert.equal(c.elements.get('#satiety-indicator span').textContent, '已死亡');
+  assert.match(c.elements.get('#life-status-text').textContent, /控制台复活/);
+  c.socket.message({ type: 'inventory', inventory: { ...inventory, satiety: 100, lifeState: 'alive', starvationSeconds: 0 } });
+  c.scene.update(16, 16);
+  assert.ok(c.scene.player.x > before);
+  assert.equal(c.elements.get('#life-status').hidden, true);
 });

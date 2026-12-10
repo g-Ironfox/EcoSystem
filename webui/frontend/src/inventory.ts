@@ -4,7 +4,7 @@ import type { Hotbar } from './hotbar';
 
 export type Item = { name: string; category: string; description: string; plotAction?: PlotAction; hint?: string; edible?: boolean };
 type Slot = { itemId: string; quantity: number } | null;
-export type InventoryState = { pendingStarterItems?: string[]; satiety: number; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
+export type InventoryState = { pendingStarterItems?: string[]; satiety: number; lifeState?: string; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
 const CATEGORIES: Record<string, string> = { tools: '工具', seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
 
 export class InventoryUI {
@@ -65,14 +65,15 @@ export class InventoryUI {
   }
 
   private render() {
-    document.querySelector('#inventory-title')!.textContent = this.readOnly ? '目标背包 · 只读' : '我的背包';
-    document.querySelector('#inventory-note')!.textContent = this.readOnly ? '物品随目标角色实时同步 · 仅可查看' : '物品随你的用户 ID 保存';
+    const dead = this.state?.lifeState === 'dead';
+    document.querySelector('#inventory-title')!.textContent = dead ? '角色已死亡 · 背包只读' : this.readOnly ? '目标背包 · 只读' : '我的背包';
+    document.querySelector('#inventory-note')!.textContent = dead ? '背包已保留 · 请在用户管理控制台复活角色' : this.readOnly ? '物品随目标角色实时同步 · 仅可查看' : '物品随你的用户 ID 保存';
     if (!this.state) this.detail.textContent = this.readOnly ? '选择物品查看名称、数量和用途。' : '选择物品查看用途，放入底部快捷栏即可拿在手上。';
     const state = this.state;
     if (!state) return;
     const used = state.slots.filter(Boolean).length;
     document.querySelector('#inventory-capacity')!.textContent = `${used} / ${state.capacity} 格`;
-    document.querySelector('#inventory-status')!.textContent = `饱腹感 ${state.satiety} / 100 · 已用 ${used} 格 · 空余 ${state.capacity - used} 格`;
+    document.querySelector('#inventory-status')!.textContent = `${dead ? '已死亡 · ' : ''}饱腹感 ${state.satiety} / 100 · 已用 ${used} 格 · 空余 ${state.capacity - used} 格`;
     if (state.pendingStarterItems?.length) document.querySelector('#inventory-status')!.textContent += ` · 请空出 ${state.pendingStarterItems.length} 格，领取旧存档农具`;
     document.querySelector<HTMLButtonElement>('#sort-inventory')!.disabled = this.readOnly;
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-filter]').forEach(button => {

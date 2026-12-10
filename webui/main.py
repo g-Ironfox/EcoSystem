@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from database import db_session, execute
 from positions import PositionWriter
-from nutrition import OnlineSatiety
+from nutrition import OnlineSatiety, life_state
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
@@ -97,6 +97,9 @@ def initialize_database() -> None:
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starter_tools_granted BOOLEAN NOT NULL DEFAULT FALSE")
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety INTEGER NOT NULL DEFAULT 100")
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starvation_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS dead BOOLEAN NOT NULL DEFAULT FALSE")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS died_at TEXT")
         execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
             map_id TEXT PRIMARY KEY,
             body TEXT NOT NULL,
@@ -168,7 +171,9 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         # Serialize ownership checks, grants and mutations across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
                 (user_id, json.dumps(starter_slots()), utc_now()))
-        row = execute(connection, "SELECT body, starter_tools_granted, satiety FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        row = execute(connection, "SELECT body, starter_tools_granted, satiety, starvation_seconds, dead, died_at FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        if row["dead"] and (item_id is not None or sort or changes is not None or required_item is not None):
+            raise InventoryError("角色已死亡，请在控制台复活")
         slots = json.loads(row["body"])
         pending = []
         if not row["starter_tools_granted"]:
@@ -182,7 +187,7 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         if not preview and (not row["starter_tools_granted"] or item_id is not None or sort or changes is not None):
             execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                     (json.dumps(slots), utc_now(), not pending, user_id))
-    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": row["satiety"]}
+    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": row["satiety"], **life_state(row)}
 
 
 def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
@@ -190,9 +195,11 @@ def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
     if not food.get("edible"):
         raise InventoryError("这个物品不能食用")
     with db_session() as connection:
-        row = execute(connection, "SELECT body, satiety, starter_tools_granted FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        row = execute(connection, "SELECT body, satiety, starter_tools_granted, starvation_seconds, dead, died_at FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
         if row is None:
             raise InventoryError("请先读取背包")
+        if row["dead"]:
+            raise InventoryError("角色已死亡，请在控制台复活")
         if row["satiety"] >= 95:
             raise InventoryError("现在还不饿，留着食物稍后再吃吧")
         slots = change_item(json.loads(row["body"]), item_id, -1)
@@ -200,14 +207,24 @@ def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
         if not row["starter_tools_granted"]:
             slots, pending = grant_legacy_tools(slots)
         satiety = min(100, row["satiety"] + food["satietyRestore"])
-        execute(connection, "UPDATE user_inventories SET body = %s, satiety = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
+        execute(connection, "UPDATE user_inventories SET body = %s, satiety = %s, starvation_seconds = 0, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                 (json.dumps(slots), satiety, utc_now(), not pending, user_id))
-    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety}
+    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety, **life_state({**row, "starvation_seconds": 0})}
 
 
 async def sync_inventory(user_id: str, message: str | None = None) -> None:
     inventory = await run_blocking(user_inventory, user_id)
-    for room in tuple(rooms.values()):
+    for room_id, room in tuple(rooms.items()):
+        player = room["players"].get(user_id)
+        dead = inventory["lifeState"] == "dead"
+        if player is not None and player.get("dead", False) != dead:
+            player["dead"] = dead
+            player["moving"] = False
+            if dead:
+                job = remove_machine_task(room, user_id)
+                if job:
+                    await broadcast(room_id, machine_job_event(room, job, "cancelled", "角色已死亡，机器已释放"))
+            await broadcast(room_id, public_state(room_id))
         active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
         for active_socket in active_sockets:
             try:
@@ -413,12 +430,19 @@ async def save_map(body: MapSave) -> dict[str, Any]:
 def list_users() -> list[dict[str, Any]]:
     online_ids = {user_id for room in rooms.values() for user_id, sockets in room["player_sockets"].items() if sockets}
     with db_session() as connection:
-        rows = execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users ORDER BY last_seen DESC, user_id").fetchall()
+        rows = execute(connection, """
+            SELECT u.user_id, u.display_name, u.skin_id, u.active, u.created_at, u.last_seen,
+                   COALESCE(i.dead, FALSE) AS dead, COALESCE(i.satiety, 100) AS satiety,
+                   COALESCE(i.starvation_seconds, 0) AS starvation_seconds, i.died_at
+            FROM users u LEFT JOIN user_inventories i ON i.user_id = u.user_id
+            ORDER BY u.last_seen DESC, u.user_id
+        """).fetchall()
     result = []
     for row in rows:
         user = dict(row)
         user["active"] = bool(user["active"])
         user["online"] = user["user_id"] in online_ids
+        user.update(life_state(row))
         result.append(user)
     return result
 
@@ -483,6 +507,34 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
             await broadcast(room_id, public_state(room_id))
     online = any(room["player_sockets"].get(user_id) for room in rooms.values())
     return {**dict(row), "active": bool(row["active"]), "online": online}
+
+
+
+def revive_user_record(user_id: str):
+    with db_session() as connection:
+        row = execute(connection, "SELECT dead FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        if row is None:
+            if execute(connection, "SELECT user_id FROM users WHERE user_id = %s", (user_id,)).fetchone() is None:
+                raise HTTPException(404, "User not found")
+            raise HTTPException(409, "角色尚未死亡")
+        if not row["dead"]:
+            raise HTTPException(409, "角色尚未死亡")
+        execute(connection, "UPDATE user_inventories SET dead = FALSE, died_at = NULL, satiety = 100, satiety_seconds = 0, starvation_seconds = 0, updated_at = %s WHERE user_id = %s", (utc_now(), user_id))
+
+
+@app.post("/api/admin/users/{user_id}/revive")
+async def revive_user(user_id: str):
+    validate_user_id(user_id)
+    # Drain elapsed time before resetting the life; old hunger must not spill into it.
+    for changed_user in await satiety_clock.flush():
+        await sync_inventory(changed_user)
+    async with satiety_clock.lock:
+        await run_blocking(revive_user_record, user_id)
+        satiety_clock.pending.pop(user_id, None)
+        if user_id in satiety_clock.sampled:
+            satiety_clock.sampled[user_id] = satiety_clock.clock()
+    await sync_inventory(user_id, "角色已复活，饱腹感已恢复")
+    return {"inventory": await run_blocking(user_inventory, user_id)}
 
 
 def delete_user_record(user_id: str) -> None:
@@ -562,7 +614,9 @@ async def list_skins() -> list[dict[str, Any]]:
 
 @app.get("/api/me")
 async def me(request: Request) -> dict[str, Any]:
-    return await request_user(request)
+    user = await request_user(request)
+    inventory = await run_blocking(user_inventory, user["user_id"])
+    return {**user, **{key: inventory[key] for key in ("lifeState", "satiety", "starvationSeconds", "starvationLimitSeconds", "diedAt")}}
 
 
 @app.patch("/api/me")
@@ -606,7 +660,9 @@ async def save_position(room_id: str, player: dict[str, Any]) -> None:
 async def make_room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
     position = await run_blocking(stored_position, room_id, user["user_id"]) or {
         "x": WORLD["tileSize"] * 8, "y": WORLD["tileSize"] * 6, "facing": "down"}
+    inventory = await run_blocking(user_inventory, user["user_id"])
     return {
+        "dead": inventory.get("lifeState") == "dead",
         "id": user["user_id"], "userId": user["user_id"],
         "name": user["display_name"], "skinId": user["skin_id"],
         **position, "moving": False,
@@ -689,6 +745,8 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         raise HTTPException(403, "Observer is read-only")
     room = get_room(room_id)
     kind = message["type"]
+    if kind != "leave" and player.get("dead"):
+        raise HTTPException(409, "角色已死亡，请在控制台复活")
     if kind == "machine":
         return await apply_machine_action(room_id, player, message, source)
     if kind == "move":
@@ -776,11 +834,12 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
             plot, feedback = transition.plot, transition.message
             # Commit while holding the lock, before yielding to broadcasts.
             room["plots"][key] = plot
-        await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player["id"], "message": feedback})
-        if inventory is not None:
-            await sync_inventory(player["userId"])
-        return {"plot": plot, "inventory": inventory, "message": feedback}
-    raise HTTPException(400, "Plot outside farm bounds")
+            await broadcast(room_id, {"type": "plot", "plot": plot, "actorId": player["id"], "message": feedback})
+            if inventory is not None:
+                await sync_inventory(player["userId"])
+            return {"plot": plot, "inventory": inventory, "message": feedback}
+    # Preserve ignored out-of-bounds actions without using an uninitialized plot.
+    return {}
 
 
 @app.post("/api/me/actions")
@@ -836,6 +895,9 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
         LOG.exception("Unable to prepare websocket welcome for user %s", user_id)
         await socket.close(code=1011, reason="Unable to prepare welcome")
         return
+    player["dead"] = inventory.get("lifeState") == "dead" if inventory else False
+    if player["dead"]:
+        player["moving"] = False
     connection_id = uuid.uuid4().hex
     try:
         await socket.send_json({
