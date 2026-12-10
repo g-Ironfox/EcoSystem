@@ -194,61 +194,100 @@ class WheatFarmer:
                 job["last_sent"] = now
                 return [{"type": "machine", "action": "hold", "machine_id": job["machine_id"], "job_id": job["id"]}]
             return []
-        # Keep farm work ahead of machine trips. Every decision re-evaluates all
-        # fields assigned to this resident, so a growing crop never blocks work
-        # on another plot and a busy thresher does not attract a queue.
+        # Build candidate actions, then compare their value against travel time.
+        # Watering and harvesting protect work already in progress; for optional
+        # sowing/tilling, compare farm progress with the value of replenishing seeds.
         terrain = {(cell["x"], cell["y"]): cell["type"]
                    for cell in self.document.get("terrain", [])}
-        farm_tasks = []
+        urgent_tasks = []
+        optional_tasks = []
         for cell in self.fields:
             x, y = cell
             plot = self.plots.get(f"{x},{y}", {})
             seed = plot.get("seed")
             action = None
-            priority = 2
             if seed == "wheat":
                 mature = (plot.get("maturesAt") is not None
                           and (now + self.clock_offset) * 1000 >= plot["maturesAt"])
-                if mature:
-                    if self.quantity("scythe"):
-                        action, priority = "harvest", 0
-                elif not plot.get("watered") and self.quantity("water"):
-                    action, priority = "water", 0
-            elif not seed:
+                if mature and self.quantity("scythe"):
+                    action = "harvest"
+                elif not mature and not plot.get("watered") and self.quantity("water"):
+                    action = "water"
+            elif not seed and self.quantity("wheat_seed"):
                 ground = terrain.get(cell, "grass")
-                if (plot.get("tilled") or ground == "soil") and self.quantity("wheat_seed"):
+                if plot.get("tilled") or ground == "soil":
                     action = "seed"
-                elif ground == "grass" and self.quantity("hoe"):
+                elif ground == "grass" and not plot.get("tilled") and self.quantity("hoe"):
                     action = "hoe"
             if action:
-                px, py = (x + .5) * self.tile, (y + .5) * self.tile
-                distance = math.hypot(px - self.x, py - self.y)
-                farm_tasks.append((priority, distance, y, x, cell, action))
+                target = ((x + .5) * self.tile, (y + .5) * self.tile)
+                distance = math.hypot(target[0] - self.x, target[1] - self.y)
+                task = (distance, y, x, cell, action, target)
+                if action in {"water", "harvest"}:
+                    urgent_tasks.append(task)
+                else:
+                    optional_tasks.append(task)
 
-        if farm_tasks:
-            _, _, _, _, self.field, action = min(farm_tasks)
-            x, y = self.field
+        # Do not defer watering or a ripe harvest for a machine trip. Among
+        # optional field work and threshing, compare expected useful work per
+        # second, including the machine's occupied processing time.
+        if urgent_tasks:
+            _, _, _, self.field, action, target = min(urgent_tasks)
             self.phase = "walking_to_field"
-            move = self._move(((x + .5) * self.tile, (y + .5) * self.tile), dt)
+            move = self._move(target, dt)
             if move["moving"]:
                 return [move]
             self.last_error = None
             return [move, self._plot_action(action, now)]
 
+        seed_count = self.quantity("wheat_seed")
+        wheat_count = self.quantity("wheat")
         threshers = [obj for obj in self.document.get("objects", [])
                      if obj["type"] == "thresher" and obj["id"] not in self.occupied_machines]
-        if self.quantity("wheat") and threshers:
-            machine = min(threshers, key=lambda obj: math.hypot(obj["x"] * self.tile - self.x,
-                          obj["y"] * self.tile - self.tile / 2 - self.y))
-            self.phase = "walking_to_machine"
-            move = self._move((machine["x"] * self.tile, machine["y"] * self.tile + self.tile / 2), dt)
+        machine_tasks = []
+        if wheat_count and threshers:
+            seed_value = (220 if seed_count == 0 else 155 if seed_count <= 2
+                          else 105 if seed_count <= 5 else 75)
+            # More wheat makes a trip more worthwhile, with a capped bonus.
+            machine_value = seed_value + min(max(0, wheat_count - 1), 3) * 12
+            for machine in threshers:
+                target = (machine["x"] * self.tile, machine["y"] * self.tile + self.tile / 2)
+                distance = math.hypot(target[0] - self.x, target[1] - self.y)
+                eta = distance / max(self.speed, 1)
+                # Threshing takes about ten seconds; account for it so nearby
+                # sowing can win when the seed supply is healthy.
+                score = machine_value / (1 + eta + 10)
+                machine_tasks.append((score, -distance, machine, target))
+
+        farm_candidates = []
+        for distance, y, x, cell, action, target in optional_tasks:
+            eta = distance / max(self.speed, 1)
+            value = 90 if action == "seed" else 38
+            score = value / (1 + eta)
+            farm_candidates.append((score, -distance, "field", cell, action, target))
+        for score, neg_distance, machine, target in machine_tasks:
+            farm_candidates.append((score, neg_distance, "machine", machine, None, target))
+
+        if farm_candidates:
+            _, _, kind, destination, action, target = max(farm_candidates,
+                key=lambda candidate: (candidate[0], candidate[1]))
+            move = self._move(target, dt)
             if move["moving"]:
+                self.phase = "walking_to_machine" if kind == "machine" else "walking_to_field"
+                if kind == "field":
+                    self.field = destination
                 return [move]
-            job_id = uuid.uuid4().hex
-            self.job = {"id": job_id, "machine_id": machine["id"], "machine": dict(machine),
-                        "sent_at": now, "last_sent": now}
-            self.phase = "threshing"
-            return [move, {"type": "machine", "action": "start", "machine_id": machine["id"], "job_id": job_id}]
+            if kind == "machine":
+                machine = destination
+                job_id = uuid.uuid4().hex
+                self.job = {"id": job_id, "machine_id": machine["id"], "machine": dict(machine),
+                            "sent_at": now, "last_sent": now}
+                self.phase = "threshing"
+                return [move, {"type": "machine", "action": "start",
+                               "machine_id": machine["id"], "job_id": job_id}]
+            self.field = destination
+            self.last_error = None
+            return [move, self._plot_action(action, now)]
 
         # No field action is currently possible and the machines are busy (or
         # there is no wheat to process). Drift back to an assigned plot instead

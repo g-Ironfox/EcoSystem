@@ -177,6 +177,69 @@ class InventoryIntegrationTests(unittest.TestCase):
             row = connection.execute("SELECT body FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
             self.assertEqual(json.loads(row["body"]), inventory["slots"])
 
+    def test_eating_persists_consumes_one_and_updates_observers(self):
+        ws, _ = self.open_player()
+        observer = connect(f"ws://127.0.0.1:{self.port}/ws/{self.room}?user_id={self.user}&mode=observer", open_timeout=3)
+        with ws, observer:
+            self.receive(observer, "welcome")
+            self.receive(observer, "state")
+            self.replace_slots([{"itemId": "bread", "quantity": 2}] + [None] * (CAPACITY - 1))
+            with self.database.connection() as connection:
+                connection.execute("UPDATE user_inventories SET satiety = 40 WHERE user_id = %s", (self.user,))
+            ws.send(json.dumps({"type": "eat", "item_id": "bread"}))
+            inventory = self.receive(ws, "inventory")["inventory"]
+            self.assertEqual(inventory["satiety"], 75)
+            self.assertEqual(count(inventory["slots"], "bread"), 1)
+            self.assertEqual(self.receive(observer, "inventory")["inventory"], inventory)
+            observer.send(json.dumps({"type": "eat", "item_id": "bread"}))
+            self.assertEqual(self.receive(observer, "action_result")["status"], 403)
+        ws, welcome = self.open_player()
+        with ws:
+            self.assertEqual(welcome["inventory"]["satiety"], 75)
+            self.assertEqual(count(welcome["inventory"]["slots"], "bread"), 1)
+
+    def test_eating_rejects_full_stomach_nonfood_and_missing_food_without_mutation(self):
+        ws, _ = self.open_player()
+        slots = [{"itemId": "bread", "quantity": 1}, {"itemId": "wood", "quantity": 2}] + [None] * (CAPACITY - 2)
+        with ws:
+            self.replace_slots(slots)
+            for item_id in ("bread", "wood", "unknown"):
+                ws.send(json.dumps({"type": "eat", "item_id": item_id}))
+                self.assertEqual(self.receive(ws, "action_result")["status"], 409)
+            with self.database.connection() as connection:
+                row = connection.execute("SELECT body, satiety FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
+                self.assertEqual(json.loads(row["body"]), slots)
+                self.assertEqual(row["satiety"], 100)
+                connection.execute("UPDATE user_inventories SET satiety = 80 WHERE user_id = %s", (self.user,))
+            ws.send(json.dumps({"type": "eat", "item_id": "bread"}))
+            inventory = self.receive(ws, "inventory")["inventory"]
+            self.assertEqual(inventory["satiety"], 100)
+            self.assertEqual(count(inventory["slots"], "bread"), 0)
+            with self.database.connection() as connection:
+                connection.execute("UPDATE user_inventories SET satiety = 10 WHERE user_id = %s", (self.user,))
+            ws.send(json.dumps({"type": "eat", "item_id": "bread"}))
+            self.assertEqual(self.receive(ws, "action_result")["status"], 409)
+            with self.database.connection() as connection:
+                row = connection.execute("SELECT satiety FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
+                self.assertEqual(row["satiety"], 10)
+
+    def test_partial_online_time_survives_reconnect_and_never_charges_offline_time(self):
+        from nutrition import consume_online_time
+        from unittest.mock import patch
+        ws, _ = self.open_player()
+        ws.close()
+        # Exercise the production persistence code in this disposable schema.
+        with patch.dict(os.environ, self.database.env):
+            consume_online_time({self.user: 30})
+            consume_online_time({self.user: 31})
+        with self.database.connection() as connection:
+            row = connection.execute("SELECT satiety, satiety_seconds FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
+            self.assertEqual(row["satiety"], 99)
+            self.assertLess(row["satiety_seconds"], 3)
+        ws, welcome = self.open_player()
+        with ws:
+            self.assertEqual(welcome["inventory"]["satiety"], 99)
+
     def test_starter_inventory_persistence_restart_isolation_and_delete(self):
         ws, welcome = self.open_player()
         with ws:

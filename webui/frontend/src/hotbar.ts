@@ -38,7 +38,10 @@ export class Hotbar {
     backpack.innerHTML = '<span aria-hidden="true">▦</span><small>背包</small><kbd>B</kbd>';
     backpack.addEventListener('click', openInventory);
     slots.append(backpack);
-    this.root.append(context, slots);
+    const heading = document.createElement('div');
+    heading.className = 'hotbar-heading';
+    heading.append(context);
+    this.root.append(heading, slots);
     this.render();
   }
 

@@ -8,6 +8,10 @@ import woodWallUrl from './assets/wood-wall.png';
 import { machineTextures } from './machine-assets';
 import { MachineInteraction, MachinePanel, nearestMachine, machineAtPoint, isMachineType, machineDefinitions, type MachineEvent, type MachineSnapshot, type HoldSource } from './machine-interaction';
 import { InventoryUI } from './inventory';
+import satietyFull from './assets/satiety-full.svg';
+import satietyOkay from './assets/satiety-okay.svg';
+import satietyLow from './assets/satiety-low.svg';
+import satietyHungry from './assets/satiety-hungry.svg';
 import { Hotbar } from './hotbar';
 import { plotActionFor, machineInputError, itemQuantity } from './hotbar-model';
 import skins from './assets/skins.json';
@@ -59,9 +63,11 @@ const inventoryUI = new InventoryUI(
   hotbar,
   () => sceneRef?.cancelMachine(),
   observerMode,
+  eatFood,
 );
 
 inventoryUI.setReadOnly(observerMode);
+document.querySelector('#satiety-indicator')?.addEventListener('click', () => inventoryUI.openFood());
 
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
 const playerCount = document.querySelector<HTMLElement>('#player-count')!;
@@ -72,6 +78,26 @@ function notify(text: string) {
   toast.classList.add('visible');
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toast.classList.remove('visible'), 1800);
+}
+
+function updateSatiety(value: number) {
+  const indicator = document.querySelector<HTMLElement>('#satiety-indicator');
+  if (!indicator || !Number.isFinite(value)) return;
+  const label = value >= 70 ? '吃得饱饱' : value >= 40 ? '还不错' : value >= 15 ? '有点饿' : '饿了';
+  const image = indicator.querySelector('img');
+  if (image) image.src = value >= 70 ? satietyFull : value >= 40 ? satietyOkay : value >= 15 ? satietyLow : satietyHungry;
+  const text = indicator.querySelector('span');
+  if (text) text.textContent = label;
+  indicator.dataset.level = value >= 70 ? 'full' : value >= 40 ? 'okay' : value >= 15 ? 'low' : 'hungry';
+  indicator.title = `${label} · 点击查看食物`;
+  indicator.setAttribute('aria-label', indicator.title);
+}
+
+function eatFood(itemId: string) {
+  if (!canControl()) { notify('连接农场后才能进食'); return; }
+  if (itemQuantity(hotbar.state, itemId) < 1) { notify('背包里没有这种食物了'); return; }
+  sceneRef?.cancelMachine();
+  send({ type: 'eat', item_id: itemId });
 }
 
 function canControl() {
@@ -106,7 +132,12 @@ function connect() {
   socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?${params}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
-    if (data.inventory) { hotbar.update(data.inventory); inventoryUI.update(data.inventory); }
+    if (data.inventory) {
+      hotbar.update(data.inventory);
+      inventoryUI.update(data.inventory);
+      updateSatiety(data.inventory.satiety);
+      if (data.message) notify(data.message);
+    }
     if (data.type === 'machine') {
       const prior = machineTasks.get(data.machineId) as MachineEvent | undefined;
       if (data.state === 'working') {
@@ -254,6 +285,7 @@ class FarmScene extends Phaser.Scene {
         event.preventDefault();
         const machine = nearestMachine(currentMap, this.player.x, this.player.y);
         const hand = hotbar.selection;
+        if (hand && hotbar.state?.items[hand.id]?.edible) { eatFood(hand.id); return; }
         const matchesMachine = machine && hand && hand.id in machineDefinitions[machine.type as keyof typeof machineDefinitions].input;
         if (machine && (matchesMachine || !plotActionFor(hand, hotbar.state))) this.beginMachine(machine, 'keyboard');
         else this.useHeldItem();
@@ -410,6 +442,8 @@ class FarmScene extends Phaser.Scene {
   private useHeldItem(target = this.targetTile()) {
     if (observerMode || inventoryUI.isOpen) return;
     if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
+    const food = hotbar.selection;
+    if (food && hotbar.state?.items[food.id]?.edible) { eatFood(food.id); return; }
     const tile = target;
     if (tile.x < BORDER_TILES || tile.x >= COLS - BORDER_TILES
       || tile.y < BORDER_TILES || tile.y >= ROWS - BORDER_TILES) {

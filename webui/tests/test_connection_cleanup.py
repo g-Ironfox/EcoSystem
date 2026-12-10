@@ -120,6 +120,29 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"players": {}', spectator.messages[-1])
         self.assertIn(("test", "target"), self.writer.pending)
 
+    async def test_controller_released_before_slow_satiety_save(self):
+        room = self.room()
+        room["api_players"].clear()
+        controller = Socket()
+        user = {"user_id": "target", "display_name": "Target", "skin_id": "farmer-0", "active": True}
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_flush():
+            entered.set()
+            await release.wait()
+            return []
+
+        with patch.object(main, "ensure_user", return_value=user), patch.object(main, "user_inventory", return_value={}), patch.object(main, "load_map", return_value={}), patch.object(main.satiety_clock, "flush", side_effect=slow_flush), patch.object(main, "save_position", new_callable=AsyncMock):
+            task = asyncio.create_task(main.room_socket(controller, "test"))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=1)
+                self.assertNotIn("target", room["player_sockets"])
+                self.assertNotIn("target", main.satiety_clock.sessions)
+                self.assertNotIn(controller, room["sockets"])
+            finally:
+                release.set()
+                await task
+
     async def test_http_leave_cleans_room_even_when_final_save_fails(self):
         room = self.room()
         with patch("positions.write_positions", side_effect=RuntimeError("database unavailable")), self.assertLogs("main", level="ERROR"):

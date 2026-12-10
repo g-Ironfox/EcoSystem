@@ -9,10 +9,12 @@
 html,body,#app{width:100%;height:100%;min-height:0;overflow:hidden}
 #app{position:relative}
 .topbar{position:fixed;z-index:20;top:12px;left:12px;right:12px;height:56px;padding:0 14px;background:rgba(251,252,248,.9);border:1px solid rgba(226,230,220,.85);border-radius:8px;box-shadow:0 4px 18px rgba(39,55,36,.13);backdrop-filter:blur(12px)}
-.header-actions{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px}
+.topbar{gap:12px}
+.topbar-left{display:flex;align-items:center;gap:12px;flex:none}
+.header-actions{position:static;transform:none;display:flex;align-items:center;gap:7px;order:2;flex:none}
 .header-actions .icon-button{width:34px;height:34px;background:rgba(255,255,255,.72)}
 .admin-button{display:grid;place-items:center;text-decoration:none;font-size:19px}
-.topbar>.connection{margin-left:auto;margin-right:123px;max-width:35%}
+.topbar>.connection{order:1;margin-left:auto;max-width:35%;min-width:0}
 .topbar>.connection #connection-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar>.connection b{flex-shrink:0}
 .layout{position:static;display:block;width:100%;height:100%;max-width:none;margin:0;padding:0}
@@ -97,17 +99,29 @@ body.observer-mode .tool{pointer-events:none;opacity:.55}
 .hotbar {
   position: fixed; z-index: 16; left: 50%; bottom: max(14px, env(safe-area-inset-bottom));
   transform: translateX(-50%); width: min(650px, calc(100vw - 24px));
-  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
 }
+.hotbar-heading { display:flex; align-items:stretch; gap:8px; width:100%; min-width:0; }
+.satiety-indicator {
+  display:flex; align-items:center; justify-content:center; flex:none; gap:6px; min-height:32px; padding:2px 9px;
+  color:#5c6849; background:#fff7ddf5; border:1px solid #ab9367; border-radius:3px;
+  font:inherit; font-size:11px; line-height:1; box-shadow:inset 0 0 0 1px #fff9e7,0 2px 6px #263c2933;
+  cursor:pointer; pointer-events:auto;
+}
+.satiety-indicator:hover { background:#fff1c8; }
+.satiety-indicator img { width:26px; height:26px; object-fit:contain; image-rendering:pixelated; }
+.satiety-indicator[data-level="low"],.satiety-indicator[data-level="hungry"] { color:#94653b; background:#fbebd1; }
+.eat-food-button { margin-top:12px; background:#e1e5b8; }
+.eat-food-button:disabled { opacity:.6; cursor:default; }
 .hotbar-context {
-  align-self: center; display: flex; align-items: center; gap: 12px; max-width: 100%;
+  flex:1; min-width:0; display: flex; align-items: center; gap: 12px; max-width: 100%;
   padding: 7px 12px; background: #35442dee; color: #fff7dd; border: 1px solid #a8b18a;
   border-radius: 3px; font-size: 11px; box-shadow: 0 2px 8px #263c2933;
 }
 .hotbar-context strong { flex: none; font-size: 12px; }
 .hotbar-context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e0e3cd; }
 .hotbar-slots {
-  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)) 54px; gap: 6px;
+  display: grid; width:100%; grid-template-columns: repeat(8, minmax(0, 1fr)) 54px; gap: 6px;
   padding: 8px; background: #fff7ddf5; border: 2px solid #ab9367; border-radius: 4px;
   box-shadow: inset 0 0 0 2px #fff9e7, 0 5px 18px #263c2955; pointer-events: auto;
 }
@@ -157,7 +171,10 @@ body.observer-mode .toast { bottom: 24px; }
   .hotbar-slot small { display: none; }
   .hotbar-count { bottom: 2px; right: 2px; font-size: 9px; }
   .hotbar-slot kbd { top: 1px; left: 2px; min-width: 10px; height: 11px; font-size: 8px; }
-  .hotbar-context { gap: 8px; padding: 6px 9px; font-size: 10px; }
+  .hotbar-context { gap: 6px; padding: 5px 7px; font-size: 10px; }
+  .hotbar-heading { gap:5px; }
+  .satiety-indicator { gap:4px; padding:2px 6px; font-size:10px; }
+  .satiety-indicator img { width:24px; height:24px; }
   .hotbar-context strong { font-size: 11px; }
   .hotbar-backpack > span { font-size: 22px; }
   .hotbar-backpack small { font-size: 8px; }
@@ -170,4 +187,22 @@ body.observer-mode .toast { bottom: 24px; }
 @media (max-width: 370px) {
   .hotbar-slots { grid-template-columns: repeat(8, minmax(0, 1fr)) 32px; gap: 2px; padding: 5px; }
   .hotbar-slot img { width: 24px; height: 24px; }
+}
+
+/* Keep the observed character's satiety visible independently of the hotbar. */
+@media (max-width: 1000px) {
+  .topbar>.day-label { display:none; }
+  .topbar>.connection #connection-label { display:none; }
+}
+@media (max-width: 650px) {
+  .topbar { gap:8px; }
+  .topbar-left { gap:6px; }
+  .topbar-left .brand>span:last-child { display:none; }
+  .topbar>.connection { display:none; }
+  .topbar>.header-actions { margin-left:auto; }
+}
+@media (max-width: 380px) {
+  .topbar-left .brand { display:none; }
+  .topbar { padding:0 6px; gap:4px; }
+  .header-actions { gap:3px; }
 }

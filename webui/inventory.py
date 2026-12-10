@@ -14,7 +14,7 @@ ITEMS = {
     "wheat": {"name": "小麦", "category": "crops", "description": "一束带穗小麦。放入脱粒机可得到小麦种子和麦秆，也可以留作食物材料。"},
     "flour": {"name": "面粉", "category": "materials", "description": "小麦种子磨成的细粉，在案板上可制成面团。"},
     "dough": {"name": "面团", "category": "materials", "description": "在案板上揉好的面团，放进烤炉可烤成面包。"},
-    "bread": {"name": "面包", "category": "food", "description": "用面团烤出的金黄面包，先收进背包，留作食物。"},
+    "bread": {"name": "面包", "category": "food", "edible": True, "satietyRestore": 35, "hint": "按空格吃一个面包 · 也可在背包中进食", "description": "用面团烤出的金黄面包。能填饱肚子，在背包里点击进食，或拿在手上按空格。"},
     "straw": {"name": "麦秆", "category": "materials", "description": "小麦脱粒后留下的干燥茎秆，先收好，留作今后的农场材料。"},
     "wood": {"name": "木材", "category": "materials", "description": "结实的木材，留作今后的建造材料。"},
     "stone": {"name": "石头", "category": "materials", "description": "从农场收集的石料，留作今后的建造材料。"},

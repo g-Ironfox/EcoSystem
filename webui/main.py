@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from database import db_session, execute
 from positions import PositionWriter
+from nutrition import OnlineSatiety
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
@@ -54,6 +55,8 @@ rooms: dict[str, dict[str, Any]] = {}
 POSITION_SAVE_INTERVAL = 1.0
 position_writer = PositionWriter()
 position_task: asyncio.Task | None = None
+satiety_clock = OnlineSatiety()
+satiety_task: asyncio.Task | None = None
 map_plot_lock = asyncio.Lock()
 webui_dir = Path(__file__).parent
 frontend_dist = Path(os.environ.get("FRONTEND_DIST", webui_dir / "frontend" / "dist")).resolve()
@@ -92,6 +95,8 @@ def initialize_database() -> None:
             updated_at TEXT NOT NULL
         )""")
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starter_tools_granted BOOLEAN NOT NULL DEFAULT FALSE")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety INTEGER NOT NULL DEFAULT 100")
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
         execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
             map_id TEXT PRIMARY KEY,
             body TEXT NOT NULL,
@@ -127,14 +132,18 @@ def initialize_database() -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global position_task
+    global position_task, satiety_task
     await asyncio.to_thread(initialize_database)
     position_task = asyncio.create_task(position_writer.run(POSITION_SAVE_INTERVAL))
+    satiety_task = asyncio.create_task(satiety_clock.run(sync_inventory))
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
     position_writer.stop.set()
+    satiety_clock.stop.set()
+    if satiety_task is not None:
+        await satiety_task
     if position_task is not None:
         await position_task
     await position_writer.flush()
@@ -159,7 +168,7 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         # Serialize ownership checks, grants and mutations across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
                 (user_id, json.dumps(starter_slots()), utc_now()))
-        row = execute(connection, "SELECT body, starter_tools_granted FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        row = execute(connection, "SELECT body, starter_tools_granted, satiety FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
         slots = json.loads(row["body"])
         pending = []
         if not row["starter_tools_granted"]:
@@ -173,16 +182,36 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         if not preview and (not row["starter_tools_granted"] or item_id is not None or sort or changes is not None):
             execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                     (json.dumps(slots), utc_now(), not pending, user_id))
-    return {**inventory_state(slots), "pendingStarterItems": pending}
+    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": row["satiety"]}
 
 
-async def sync_inventory(user_id: str) -> None:
+def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
+    food = ITEMS.get(item_id, {})
+    if not food.get("edible"):
+        raise InventoryError("这个物品不能食用")
+    with db_session() as connection:
+        row = execute(connection, "SELECT body, satiety, starter_tools_granted FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        if row is None:
+            raise InventoryError("请先读取背包")
+        if row["satiety"] >= 95:
+            raise InventoryError("现在还不饿，留着食物稍后再吃吧")
+        slots = change_item(json.loads(row["body"]), item_id, -1)
+        pending = []
+        if not row["starter_tools_granted"]:
+            slots, pending = grant_legacy_tools(slots)
+        satiety = min(100, row["satiety"] + food["satietyRestore"])
+        execute(connection, "UPDATE user_inventories SET body = %s, satiety = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
+                (json.dumps(slots), satiety, utc_now(), not pending, user_id))
+    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety}
+
+
+async def sync_inventory(user_id: str, message: str | None = None) -> None:
     inventory = await run_blocking(user_inventory, user_id)
     for room in tuple(rooms.values()):
         active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
         for active_socket in active_sockets:
             try:
-                await active_socket.send_json({"type": "inventory", "inventory": inventory})
+                await active_socket.send_json({"type": "inventory", "inventory": inventory, "message": message})
             except (RuntimeError, WebSocketDisconnect, OSError):
                 pass
 
@@ -467,6 +496,7 @@ def delete_user_record(user_id: str) -> None:
 async def delete_user(user_id: str) -> dict[str, bool]:
     validate_user_id(user_id)
     position_writer.forget(user_id)
+    satiety_clock.forget(user_id)
     await run_blocking(delete_user_record, user_id)
     await disconnect_user(user_id, "User deleted")
     return {"ok": True}
@@ -505,7 +535,7 @@ class ProfileUpdate(BaseModel):
 
 class GameAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["move", "plot", "machine", "inventory", "reset", "leave"]
+    type: Literal["move", "plot", "machine", "inventory", "reset", "leave", "eat"]
     x: float | None = None
     y: float | None = None
     facing: str | None = None
@@ -679,6 +709,18 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         await broadcast(room_id, machine_job_event(
             room, job, "cancelled",
             f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
+    if kind == "eat":
+        item_id = message.get("item_id")
+        if not isinstance(item_id, str):
+            raise HTTPException(400, "Invalid food")
+        for changed_user in await satiety_clock.flush():
+            await sync_inventory(changed_user)
+        try:
+            inventory = await run_blocking(eat_food, player["userId"], item_id)
+        except InventoryError as error:
+            raise HTTPException(409, str(error)) from error
+        await sync_inventory(player["userId"], f"吃下了{ITEMS[item_id]['name']}，感觉舒服多了")
+        return {"inventory": inventory}
     if kind == "inventory":
         if message.get("action") != "sort":
             raise HTTPException(400, "Unknown inventory action")
@@ -807,6 +849,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
         else:
             pending_players.discard(user_id)
             room["player_sockets"].setdefault(user_id, set()).add(socket)
+            satiety_clock.connect(user_id, connection_id)
         room["sockets"].add(socket)
         await broadcast(room_id, public_state(room_id))
         while True:
@@ -836,15 +879,24 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             if not observers:
                 room["observer_sockets"].pop(user_id, None)
         else:
-            job = room["machine_jobs"].get(user_id)
-            if job and job.source == connection_id:
-                remove_machine_task(room, user_id)
-                await broadcast(room_id, machine_job_event(room, job, "cancelled", "玩家断开连接，机器已释放"))
+            satiety_clock.disconnect(user_id, connection_id)
+            # Release control before awaiting persistence so a reconnect is not
+            # rejected while the previous connection saves its final state.
             connections = room["player_sockets"].get(user_id, set())
             was_controller = socket in connections
             connections.discard(socket)
             if not connections:
                 room["player_sockets"].pop(user_id, None)
+            job = room["machine_jobs"].get(user_id)
+            if job and job.source == connection_id:
+                remove_machine_task(room, user_id)
+                await broadcast(room_id, machine_job_event(room, job, "cancelled", "玩家断开连接，机器已释放"))
+            try:
+                for changed_user in await satiety_clock.flush():
+                    await sync_inventory(changed_user)
+            except Exception:
+                LOG.exception("Final satiety save failed; online time queued for retry")
+            if not connections:
                 player = room["players"].get(user_id)
                 if was_controller and player is not None:
                     # Keep the latest in-memory actor available while the final save runs.

@@ -2,9 +2,9 @@ import { ITEM_ICONS } from './item-assets';
 import type { PlotAction } from './plot-model';
 import type { Hotbar } from './hotbar';
 
-export type Item = { name: string; category: string; description: string; plotAction?: PlotAction; hint?: string };
+export type Item = { name: string; category: string; description: string; plotAction?: PlotAction; hint?: string; edible?: boolean };
 type Slot = { itemId: string; quantity: number } | null;
-export type InventoryState = { pendingStarterItems?: string[]; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
+export type InventoryState = { pendingStarterItems?: string[]; satiety: number; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
 const CATEGORIES: Record<string, string> = { tools: '工具', seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
 
 export class InventoryUI {
@@ -15,7 +15,7 @@ export class InventoryUI {
   private grid = document.querySelector<HTMLElement>('#inventory-grid')!;
   private detail = document.querySelector<HTMLElement>('#inventory-detail')!;
 
-  constructor(private sort: () => void, private hotbar: Hotbar, private onOpen: () => void, private readOnly = false) {
+  constructor(private sort: () => void, private hotbar: Hotbar, private onOpen: () => void, private readOnly = false, private eat: (itemId: string) => void = () => {}) {
     document.querySelector('#open-inventory')!.addEventListener('click', () => this.toggle());
     document.querySelector('#close-inventory')!.addEventListener('click', () => this.dialog.close());
     document.querySelector('#sort-inventory')!.addEventListener('click', () => { if (!this.readOnly) this.sort(); });
@@ -41,6 +41,14 @@ export class InventoryUI {
     else { this.onOpen(); this.render(); this.dialog.showModal(); }
   }
 
+  openFood() {
+    this.filter = 'food';
+    this.selected = this.state?.slots.findIndex(slot => slot && this.state?.items[slot.itemId]?.edible) ?? -1;
+    if (!this.isOpen) this.onOpen();
+    this.render();
+    if (!this.isOpen) this.dialog.showModal();
+  }
+
   update(state: InventoryState) {
     // Sorting or a server update must not silently select a different type of item.
     const selectedId = this.state?.slots[this.selected]?.itemId;
@@ -64,7 +72,7 @@ export class InventoryUI {
     if (!state) return;
     const used = state.slots.filter(Boolean).length;
     document.querySelector('#inventory-capacity')!.textContent = `${used} / ${state.capacity} 格`;
-    document.querySelector('#inventory-status')!.textContent = `已用 ${used} 格 · 空余 ${state.capacity - used} 格 · 每格最多 ${state.stackLimit} 个`;
+    document.querySelector('#inventory-status')!.textContent = `饱腹感 ${state.satiety} / 100 · 已用 ${used} 格 · 空余 ${state.capacity - used} 格`;
     if (state.pendingStarterItems?.length) document.querySelector('#inventory-status')!.textContent += ` · 请空出 ${state.pendingStarterItems.length} 格，领取旧存档农具`;
     document.querySelector<HTMLButtonElement>('#sort-inventory')!.disabled = this.readOnly;
     document.querySelectorAll<HTMLButtonElement>('[data-inventory-filter]').forEach(button => {
@@ -126,6 +134,13 @@ export class InventoryUI {
       targets.append(button);
     }
     this.detail.append(equip, label, targets);
+    if (item.edible) {
+      const eat = document.createElement('button'); eat.type = 'button'; eat.className = 'backpack-button eat-food-button';
+      eat.textContent = state.satiety >= 95 ? '现在还饱，留着稍后吃' : `吃一个${item.name}`;
+      eat.disabled = state.satiety >= 95;
+      eat.addEventListener('click', () => this.eat(slot.itemId));
+      this.detail.append(eat);
+    }
     const boundIndex = this.hotbar.slots.findIndex(current => current?.id === slot.itemId);
     if (boundIndex >= 0) {
       const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'text-button';
