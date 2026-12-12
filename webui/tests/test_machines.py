@@ -1,4 +1,5 @@
 """Held timing, complete exchanges and replay/cancellation invariants."""
+import asyncio
 import copy
 import unittest
 from types import SimpleNamespace
@@ -108,6 +109,37 @@ class MachineActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["state"], "working")
         socket.send_text.assert_awaited_once()
         main.broadcast.assert_not_awaited()
+
+    async def test_concurrent_starts_cannot_occupy_one_machine_twice(self):
+        player_a = {**self.player, "id": "farmer-a", "userId": "farmer-a"}
+        player_b = {**self.player, "id": "farmer-b", "userId": "farmer-b"}
+
+        async def cooperative_run_blocking(function, /, *args, **kwargs):
+            # Make both requests yield at each server-side check so this test
+            # deterministically exercises the gap that used to be racy.
+            await asyncio.sleep(0)
+            return function(*args, **kwargs)
+
+        async def start(player, job_id):
+            return await main.apply_action(
+                "test", player,
+                {"type": "machine", "action": "start", "machine_id": "mill", "job_id": job_id},
+                f"socket-{player['id']}",
+            )
+
+        with patch.object(main, "run_blocking", new=cooperative_run_blocking):
+            results = await asyncio.gather(
+                start(player_a, "job-a"), start(player_b, "job-b"), return_exceptions=True)
+
+        successes = [result for result in results if isinstance(result, dict)]
+        conflicts = [result for result in results if isinstance(result, HTTPException)]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0].status_code, 409)
+        room = main.get_room("test")
+        self.assertEqual(len(room["machine_tasks"]), 1)
+        self.assertEqual(len(room["machine_jobs"]), 1)
+        self.assertEqual(next(iter(room["machine_tasks"].values())).machine_id, "mill")
     async def test_no_early_reward_and_duplicate_completion_cannot_repeat_exchange(self):
         self.assertEqual((await self.action("start"))["state"], "working")
         self.assertEqual(self.saved, 0)

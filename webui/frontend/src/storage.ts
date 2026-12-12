@@ -12,6 +12,7 @@ export class StorageUI {
   private inventory?: InventoryState;
   private readOnly = false;
   private selectedStorageId = '';
+  private storageReady = false;
 
   constructor(private transfer: (direction: Direction, stack?: StackTransfer) => void) {
     document.querySelector('#close-storage')!.addEventListener('click', () => this.dialog.close());
@@ -31,14 +32,22 @@ export class StorageUI {
   update(inventory: InventoryState, storageId?: string) {
     const useStorage = !this.selectedStorageId || !storageId || storageId === this.selectedStorageId;
     this.inventory = useStorage || !this.inventory ? inventory : { ...inventory, storage: this.inventory.storage };
+    if (useStorage) this.storageReady = true;
     this.render();
   }
   updateStorage(storage: StorageState, storageId?: string) {
     if (this.inventory && (!storageId || storageId === this.selectedStorageId)) {
-      this.inventory = { ...this.inventory, storage }; this.render();
+      this.inventory = { ...this.inventory, storage };
+      this.storageReady = true;
+      this.render();
     }
   }
-  open(storageId = '') { this.selectedStorageId = storageId; this.render(); if (!this.dialog.open) this.dialog.showModal(); }
+  open(storageId = '') {
+    this.selectedStorageId = storageId;
+    this.storageReady = false;
+    this.render();
+    if (!this.dialog.open) this.dialog.showModal();
+  }
 
   private icon(itemId: string) {
     const image = document.createElement('img');
@@ -81,14 +90,20 @@ export class StorageUI {
 
   private render() {
     const inventory = this.inventory;
-    const storage = inventory?.storage;
-    if (!inventory || !storage) return;
+    if (!inventory) return;
     const used = inventory.slots.filter(Boolean).length;
+    this.renderGrid(this.inventoryGrid, inventory.slots, inventory, 'deposit');
+    const deposit = document.querySelector<HTMLButtonElement>('#deposit-all');
+    if (!this.storageReady || !inventory.storage) {
+      this.status.textContent = '正在读取箱子…';
+      this.storageGrid.replaceChildren();
+      if (deposit) deposit.disabled = true;
+      return;
+    }
+    const storage = inventory.storage;
     const stored = storage.slots.filter(Boolean).length;
     this.status.textContent = `背包 ${used} / ${inventory.capacity} 格 · 箱子 ${stored} / ${storage.capacity} 格`;
-    this.renderGrid(this.inventoryGrid, inventory.slots, inventory, 'deposit');
     this.renderGrid(this.storageGrid, storage.slots, storage, 'withdraw');
-    const deposit = document.querySelector<HTMLButtonElement>('#deposit-all');
     if (deposit) deposit.disabled = this.readOnly || !inventory.slots.some(slot => slot && ['crops', 'materials'].includes(inventory.items[slot.itemId]?.category));
   }
 }

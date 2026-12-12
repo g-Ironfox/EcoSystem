@@ -340,6 +340,8 @@ def get_room(room_id: str) -> dict[str, Any]:
     room.setdefault("machine_jobs", {})
     room.setdefault("machine_tasks", {})
     room.setdefault("machine_watchers", {})
+    if "machine_lock" not in room:
+        room["machine_lock"] = asyncio.Lock()
     room.setdefault("connecting_players", set())
     return room
 
@@ -763,6 +765,18 @@ async def room_actor(room_id: str, user: dict[str, Any]) -> dict[str, Any]:
 
 
 async def apply_machine_action(room_id, player, message, source):
+    """Serialize machine state transitions within a room.
+
+    Starting a job performs asynchronous map and inventory checks before the
+    job is inserted into the room tables. Without a room lock, two players can
+    both pass the occupancy check during those awaits and occupy one machine.
+    """
+    room = get_room(room_id)
+    async with room["machine_lock"]:
+        return await _apply_machine_action_locked(room_id, player, message, source)
+
+
+async def _apply_machine_action_locked(room_id, player, message, source):
     room = get_room(room_id)
     user_id = player["userId"]
     job = room["machine_jobs"].get(user_id)

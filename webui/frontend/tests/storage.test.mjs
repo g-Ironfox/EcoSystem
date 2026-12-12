@@ -59,6 +59,19 @@ test('a refresh for another box does not overwrite the currently open box', () =
   assert.deepEqual(c.calls[0], ['withdraw', { item_id: 'wheat', slot_index: 1, quantity: 6 }]);
 });
 
+test('switching boxes clears the previous contents while the new box loads', () => {
+  const c = ui();
+  c.storage.open('second-chest');
+  assert.equal(c.elements.get('#storage-grid').children.length, 0);
+  assert.equal(c.elements.get('#storage-status').textContent, '正在读取箱子…');
+  assert.equal(c.elements.get('#deposit-all').disabled, true);
+
+  c.storage.update({ capacity: 24, slots: [c.wheat(17)], items: c.items,
+    storage: { capacity: 192, slots: [null, c.wheat(6)], items: c.items } }, 'second-chest');
+  assert.equal(c.elements.get('#storage-grid').children.length, 2);
+  assert.equal(c.elements.get('#storage-grid').children[1].children.length, 2);
+});
+
 test('bulk deposit stays explicit and read only controls send no transfers', () => {
   const c = ui();
   c.elements.get('#deposit-all').click();
