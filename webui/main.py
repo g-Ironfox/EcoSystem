@@ -26,7 +26,7 @@ from positions import PositionWriter
 from nutrition import OnlineSatiety, life_state
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
-from inventory import GROWTH_SECONDS, ITEMS, InventoryError, change_item, change_items, inventory_state, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
+from inventory import GROWTH_SECONDS, ITEMS, InventoryError, STORAGE_CAPACITY, change_item, change_items, inventory_state, storage_state, transfer_stack, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
 
 from machines import MACHINE_TYPES, RULES, MachineError, advance_job, job_event, machine_rules, start_job
 
@@ -100,6 +100,17 @@ def initialize_database() -> None:
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starvation_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS dead BOOLEAN NOT NULL DEFAULT FALSE")
         execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS died_at TEXT")
+        # Retain the old per-user column for non-destructive upgrades, but all new
+        # storage reads and writes use the shared game_storage row below.
+        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS storage_body TEXT NOT NULL DEFAULT '[]'")
+        execute(connection, """CREATE TABLE IF NOT EXISTS game_storage (
+            storage_id TEXT PRIMARY KEY,
+            body TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (storage_id) DO NOTHING",
+                ("main", json.dumps([None] * STORAGE_CAPACITY), utc_now()))
+        execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
         execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
             map_id TEXT PRIMARY KEY,
             body TEXT NOT NULL,
@@ -118,7 +129,27 @@ def initialize_database() -> None:
         execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
                 ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
-        execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
+        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("global-storage-v1",)).fetchone()
+        if migration:
+            storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s FOR UPDATE", ("main",)).fetchone()
+            shared_storage = json.loads(storage_row["body"] or "[]")
+            shared_storage = (shared_storage + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
+            legacy_rows = execute(connection, "SELECT storage_body FROM user_inventories WHERE storage_body IS NOT NULL AND storage_body <> '[]' ORDER BY user_id").fetchall()
+            for legacy_row in legacy_rows:
+                legacy_slots = json.loads(legacy_row["storage_body"] or "[]")
+                for slot in legacy_slots:
+                    if slot and slot.get("quantity", 0) > 0:
+                        shared_storage = change_item(shared_storage, slot["itemId"], slot["quantity"])
+            execute(connection, "UPDATE game_storage SET body = %s, updated_at = %s WHERE storage_id = %s",
+                    (json.dumps(shared_storage), utc_now(), "main"))
+        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("crate-storage-v1",)).fetchone()
+        if migration:
+            map_row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s", ("main",)).fetchone()
+            crates = [obj for obj in json.loads(map_row["body"]).get("objects", []) if obj.get("type") == "crate"]
+            if crates:
+                first_crate_id = crates[0]["id"]
+                execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) SELECT %s, body, %s FROM game_storage WHERE storage_id = %s ON CONFLICT (storage_id) DO NOTHING",
+                        (first_crate_id, utc_now(), "main"))
         for name, upgrade in [
             ("starter-thresher-v1", with_starter_thresher),
             ("starter-stone-mill-v1", with_starter_stone_mill),
@@ -166,7 +197,7 @@ def ensure_user(user_id: str) -> dict[str, Any]:
         return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
-def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None) -> dict[str, Any]:
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None, storage_id: str = "main") -> dict[str, Any]:
     with db_session() as connection:
         # Serialize ownership checks, grants and mutations across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
@@ -187,7 +218,57 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         if not preview and (not row["starter_tools_granted"] or item_id is not None or sort or changes is not None):
             execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                     (json.dumps(slots), utc_now(), not pending, user_id))
-    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": row["satiety"], **life_state(row)}
+        storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s", (storage_id,)).fetchone()
+        if storage_row is None:
+            storage_slots = [None] * STORAGE_CAPACITY
+        else:
+            storage_slots = json.loads(storage_row["body"] or "[]")
+    if len(storage_slots) != STORAGE_CAPACITY:
+        storage_slots = (storage_slots + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
+    return {**inventory_state(slots), "storage": storage_state(storage_slots), "pendingStarterItems": pending, "satiety": row["satiety"], **life_state(row)}
+
+
+def storage_transfer(user_id: str, action: str, item_id: str | None = None, slot_index=None, quantity=None, storage_id: str = "main") -> dict[str, Any]:
+    if action not in {"deposit", "withdraw", "deposit_all"}:
+        raise InventoryError("无效的箱子操作")
+    if action != "deposit_all" and item_id not in ITEMS:
+        raise InventoryError("无效的物品")
+    with db_session() as connection:
+        row = execute(connection, "SELECT body, starter_tools_granted, satiety, starvation_seconds, dead, died_at FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)).fetchone()
+        if row is None:
+            raise InventoryError("请先读取背包")
+        if row["dead"]:
+            raise InventoryError("角色已死亡，请在控制台复活")
+        slots = json.loads(row["body"])
+        execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (storage_id) DO NOTHING",
+                (storage_id, json.dumps([None] * STORAGE_CAPACITY), utc_now()))
+        storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s FOR UPDATE", (storage_id,)).fetchone()
+        storage = json.loads(storage_row["body"] or "[]")
+        storage = (storage + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
+        if action == "deposit":
+            slots, storage = transfer_stack(slots, storage, slot_index, item_id, quantity)
+        elif action == "withdraw":
+            storage, slots = transfer_stack(storage, slots, slot_index, item_id, quantity)
+        else:
+            # Explicit bulk action used by players and NPCs. Move fitting stacks
+            # independently so one overflowing material cannot block every other one.
+            moved = False
+            for index, slot in enumerate(slots):
+                if not slot or ITEMS.get(slot["itemId"], {}).get("category") not in {"crops", "materials"}:
+                    continue
+                try:
+                    next_slots, next_storage = transfer_stack(slots, storage, index, slot["itemId"], slot["quantity"])
+                except InventoryError:
+                    continue
+                slots, storage = next_slots, next_storage
+                moved = True
+            if not moved:
+                raise InventoryError("没有可以移动的物品，或箱子空间不足")
+        execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s WHERE user_id = %s",
+                (json.dumps(slots), utc_now(), user_id))
+        execute(connection, "UPDATE game_storage SET body = %s, updated_at = %s WHERE storage_id = %s",
+                (json.dumps(storage), utc_now(), storage_id))
+    return user_inventory(user_id, storage_id=storage_id)
 
 
 def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
@@ -212,8 +293,8 @@ def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
     return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety, **life_state({**row, "starvation_seconds": 0})}
 
 
-async def sync_inventory(user_id: str, message: str | None = None) -> None:
-    inventory = await run_blocking(user_inventory, user_id)
+async def sync_inventory(user_id: str, message: str | None = None, *, storage_id: str = "main") -> None:
+    inventory = await run_blocking(user_inventory, user_id, storage_id=storage_id)
     for room_id, room in tuple(rooms.items()):
         player = room["players"].get(user_id)
         dead = inventory["lifeState"] == "dead"
@@ -228,7 +309,7 @@ async def sync_inventory(user_id: str, message: str | None = None) -> None:
         active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
         for active_socket in active_sockets:
             try:
-                await active_socket.send_json({"type": "inventory", "inventory": inventory, "message": message})
+                await active_socket.send_json({"type": "inventory", "inventory": inventory, "storageId": storage_id, "message": message})
             except (RuntimeError, WebSocketDisconnect, OSError):
                 pass
 
@@ -587,7 +668,7 @@ class ProfileUpdate(BaseModel):
 
 class GameAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["move", "plot", "machine", "inventory", "reset", "leave", "eat"]
+    type: Literal["move", "plot", "machine", "inventory", "storage", "reset", "leave", "eat"]
     x: float | None = None
     y: float | None = None
     facing: str | None = None
@@ -595,6 +676,9 @@ class GameAction(BaseModel):
     action: str | None = None
     seed_id: str | None = None
     item_id: str | None = None
+    storage_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    slot_index: int | None = Field(default=None, strict=True, ge=0, lt=STORAGE_CAPACITY)
+    quantity: int | None = Field(default=None, strict=True, ge=1, le=99)
     machine_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     job_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
@@ -740,6 +824,35 @@ async def apply_machine_action(room_id, player, message, source):
         return {**event, "inventory": inventory}
     return event
 
+
+async def apply_storage_action(room_id, player, message):
+    document = await run_blocking(load_map)
+    storage_id = message.get("storage_id")
+    near_box = next((obj for obj in document["map"]["objects"] if obj["type"] == "crate" and (storage_id is None or obj["id"] == storage_id)
+                     and math.hypot(player["x"] - obj["x"] * WORLD["tileSize"],
+                                    player["y"] - obj["y"] * WORLD["tileSize"]) <= RULES["rangePixels"]), None)
+    if near_box is None:
+        raise HTTPException(409, "请靠近箱子再操作")
+    action = message.get("action")
+    if action not in {"open", "deposit", "withdraw", "deposit_all"}:
+        raise HTTPException(400, "Unknown storage action")
+    # Requests from the current client carry the crate ID. Keep old clients
+    # on the legacy shared row so existing integrations remain compatible.
+    storage_id = near_box["id"] if message.get("storage_id") else "main"
+    if action == "open":
+        return {"storageId": storage_id, "inventory": await run_blocking(user_inventory, player["userId"], storage_id=storage_id)}
+    try:
+        inventory = await run_blocking(storage_transfer, player["userId"], action, message.get("item_id"),
+                                       message.get("slot_index"), message.get("quantity"), storage_id)
+    except InventoryError as error:
+        # Refresh stale shared slots even when a concurrent transfer was rejected.
+        await sync_inventory(player["userId"], storage_id=storage_id)
+        raise HTTPException(409, str(error)) from error
+    await sync_inventory(player["userId"], storage_id=storage_id)
+    for active_room in tuple(rooms):
+        await broadcast(active_room, {"type": "storage", "storageId": storage_id, "storage": inventory["storage"]})
+    return {"storageId": near_box["id"], "inventory": inventory, "movedItems": inventory.get("movedItems", [])}
+
 async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None, *, read_only: bool = False) -> dict[str, Any]:
     if read_only:
         raise HTTPException(403, "Observer is read-only")
@@ -749,6 +862,8 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         raise HTTPException(409, "角色已死亡，请在控制台复活")
     if kind == "machine":
         return await apply_machine_action(room_id, player, message, source)
+    if kind == "storage":
+        return await apply_storage_action(room_id, player, message)
     if kind == "move":
         if not move_player(player, message):
             raise HTTPException(400, "Invalid movement")
@@ -926,7 +1041,9 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             if socket not in sockets.get(user_id, set()):
                 break
             try:
-                await apply_action(room_id, player, message, connection_id, read_only=observer)
+                result = await apply_action(room_id, player, message, connection_id, read_only=observer)
+                if message.get("type") == "storage" and message.get("action") == "open" and result.get("inventory") is not None:
+                    await socket.send_json({"type": "inventory", "inventory": result["inventory"], "storageId": result.get("storageId")})
             except HTTPException as error:
                 if error.status_code in (403, 409):
                     await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail, "machineId": message.get("machine_id"), "jobId": message.get("job_id")})

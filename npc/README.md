@@ -67,7 +67,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 
 连接 `/ws/{room}?user_id=<user-id>`，与浏览器使用相同入口。成功后收到 `welcome`，包含 `playerId`（等于持久化用户 ID）、独立的 `connectionId`、`inventory`、`player`、地图和 `world`，然后收到房间 `state`。
 
-所有角色都带 `userId`、`skinId`，不再有 `kind`、`character` 或 `userId: null`。NPC 同样创建用户表记录、显示在管理后台，拥有持久化背包，能移动、种地、收获和整理物品。当前自动行为仍只负责散步；获得相同能力不会自动改变行为策略。皮肤通过普通用户资料 API 或管理后台修改，控制程序不会覆盖已保存的皮肤。
+所有角色都带 `userId`、`skinId`，不再有 `kind`、`character` 或 `userId: null`。NPC 同样创建用户表记录、显示在管理后台，拥有持久化背包，能移动、种地、收获和整理物品。NPC 会根据服务端同步的饱腹度和在线饥饿时间提前安排食物：有面包且进入进食阈值时主动进食；没有面包时按小麦、种子、面粉、面团、面包的机器链规划下一步，并保留一部分种子用于继续种植。机器决策会读取占用任务的进度和预计剩余时间，若到达时仍无法释放就转去浇水、收割或播种；多个 NPC 同时抢占产生 409 时会退避 2 秒，避免重复冲突。角色死亡后停止决策，需由管理后台复活。皮肤通过普通用户资料 API 或管理后台修改，控制程序不会覆盖已保存的皮肤。
 
 同一身份在同一房间只允许一个控制 WebSocket 连接；追加 `&mode=observer` 可建立任意数量的只读观察连接，观察者可读取房间动态与目标背包，并在角色离线时读取其上次房间位置。观察连接发来的动作会被拒绝（`action_result`，状态码 403）。重复控制连接收到 `User already connected` 错误并以关闭码 `1008` 拒绝，原连接断开后即可重连。NPC 还可以使用 HTTP：`X-User-Id` 选择身份，`GET /api/me`、`GET /api/me/inventory`、`PATCH /api/me`、`POST /api/me/actions?room_id=meadow`；动作结构和 WebSocket 相同。完整例子见根目录 README。
 

@@ -56,8 +56,8 @@
     "group": "装饰"
   },
   "crate": {
-    "name": "木箱",
-    "group": "装饰"
+    "name": "箱子",
+    "group": "建筑"
   },
   "mailbox": {
     "name": "信箱",

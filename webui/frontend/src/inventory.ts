@@ -4,7 +4,8 @@ import type { Hotbar } from './hotbar';
 
 export type Item = { name: string; category: string; description: string; plotAction?: PlotAction; hint?: string; edible?: boolean };
 type Slot = { itemId: string; quantity: number } | null;
-export type InventoryState = { pendingStarterItems?: string[]; satiety: number; lifeState?: string; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
+export type StorageState = { capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item> };
+export type InventoryState = { pendingStarterItems?: string[]; satiety: number; lifeState?: string; capacity: number; stackLimit: number; slots: Slot[]; items: Record<string, Item>; storage?: StorageState };
 const CATEGORIES: Record<string, string> = { tools: '工具', seeds: '种子', crops: '收获', materials: '材料', food: '食物' };
 
 export class InventoryUI {

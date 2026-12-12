@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from websockets.sync.client import connect
 from test_support import PostgresTestDatabase
 
-from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots, STARTER_TOOLS, grant_legacy_tools, require_plot_item
+from inventory import CAPACITY, InventoryError, change_item, sort_slots, starter_slots, STARTER_TOOLS, grant_legacy_tools, require_plot_item, transfer_stack, STORAGE_CAPACITY
 
 
 def count(slots, item_id):
@@ -57,6 +57,32 @@ class InventoryRulesTests(unittest.TestCase):
         self.assertEqual([s["quantity"] for s in sorted_slots if s], [1, 99, 11])
         self.assertEqual(count(sorted_slots, "wood"), 110)
         self.assertIsNone(slots[0])
+
+    def test_transfer_moves_only_clicked_stack_and_preserves_other_stacks(self):
+        source = [{"itemId": "wheat", "quantity": 99}, None, {"itemId": "wheat", "quantity": 17}]
+        before = json.dumps(source)
+        remaining, destination = transfer_stack(source, [None] * CAPACITY, 2, "wheat", 17)
+        self.assertEqual(remaining, [source[0], None, None])
+        self.assertEqual(count(destination, "wheat"), 17)
+        self.assertEqual(json.dumps(source), before)
+        # A chest holding more than an entire backpack still permits one stack.
+        huge = [{"itemId": "wheat", "quantity": 99} for _ in range(STORAGE_CAPACITY)]
+        remaining, destination = transfer_stack(huge, [None] * CAPACITY, 100, "wheat", 99)
+        self.assertIsNone(remaining[100])
+        self.assertEqual(count(destination, "wheat"), 99)
+        self.assertEqual(count(remaining, "wheat") + count(destination, "wheat"), count(huge, "wheat"))
+
+    def test_transfer_rejects_stale_slots_invalid_input_and_full_destination_atomically(self):
+        source = [{"itemId": "wheat", "quantity": 40}, None, {"itemId": "wheat", "quantity": 9}]
+        destination = [{"itemId": "wood", "quantity": 99}] * CAPACITY
+        before = json.dumps([source, destination])
+        for index, item, quantity in [(0, "wheat", 40), (1, "wheat", 40), (0, "stone", 40),
+                                      (0, "wheat", 39), (3, "wheat", 40), (-1, "wheat", 40),
+                                      (True, "wheat", 40), (0, "wheat", True), (0, "wheat", 100),
+                                      (None, "wheat", 40)]:
+            with self.assertRaises(InventoryError):
+                transfer_stack(source, destination, index, item, quantity)
+            self.assertEqual(json.dumps([source, destination]), before)
 
     def test_equipment_is_inventory_and_legacy_grants_are_atomic(self):
         slots = starter_slots()
@@ -143,6 +169,61 @@ class InventoryIntegrationTests(unittest.TestCase):
     def replace_slots(self, slots):
         with self.database.connection() as connection:
             connection.execute("UPDATE user_inventories SET body = %s WHERE user_id = %s", (json.dumps(slots), self.user))
+
+    def test_storage_stack_transfer_sync_stale_rejection_and_persistence(self):
+        ws, welcome = self.open_player()
+        other, _ = self.open_player(user="storage-" + self.user)
+        with ws, other:
+            crate = next(obj for obj in welcome["map"]["objects"] if obj["type"] == "crate")
+            ws.send(json.dumps({"type": "move", "x": crate["x"] * 32, "y": crate["y"] * 32, "moving": False}))
+            self.replace_slots([{"itemId": "wheat", "quantity": 7}, {"itemId": "wheat", "quantity": 13}] + [None] * (CAPACITY - 2))
+            huge = [{"itemId": "wheat", "quantity": 99} for _ in range(40)] + [None] * (STORAGE_CAPACITY - 40)
+            with self.database.connection() as connection:
+                connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps(huge),))
+            def transfer(action, index, quantity):
+                ws.send(json.dumps({"type": "storage", "action": action, "slot_index": index, "item_id": "wheat", "quantity": quantity}))
+                return self.receive(ws, "inventory")["inventory"]
+            inventory = transfer("deposit", 1, 13)
+            self.assertEqual(count(inventory["slots"], "wheat"), 7)
+            self.assertEqual(inventory["slots"][0]["quantity"], 7)
+            self.assertIsNone(inventory["slots"][1])
+            self.assertEqual(count(inventory["storage"]["slots"], "wheat"), 3973)
+            self.assertEqual(count(self.receive(other, "storage")["storage"]["slots"], "wheat"), 3973)
+            # Select a deep chest slot, not the first stack with the same item ID.
+            inventory = transfer("withdraw", 30, 99)
+            self.assertIsNone(inventory["storage"]["slots"][30])
+            self.assertEqual(count(inventory["slots"], "wheat"), 106)
+            stale = transfer("withdraw", 30, 99)
+            self.assertEqual(stale, inventory)
+            self.assertIn("已变化", self.receive(ws, "action_result")["message"])
+            with self.database.connection() as connection:
+                saved = connection.execute("SELECT body FROM game_storage WHERE storage_id = 'main'").fetchone()
+                self.assertEqual(json.loads(saved["body"]), inventory["storage"]["slots"])
+                connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps([None] * STORAGE_CAPACITY),))
+
+    def test_bulk_storage_keeps_tools_and_skips_only_stacks_that_do_not_fit(self):
+        ws, welcome = self.open_player()
+        with ws:
+            crate = next(obj for obj in welcome["map"]["objects"] if obj["type"] == "crate")
+            ws.send(json.dumps({"type": "move", "x": crate["x"] * 32, "y": crate["y"] * 32, "moving": False}))
+            slots = [{"itemId": "wheat", "quantity": 99}, {"itemId": "wheat", "quantity": 1},
+                     {"itemId": "hoe", "quantity": 1}, {"itemId": "wheat_seed", "quantity": 6}] + [None] * (CAPACITY - 4)
+            self.replace_slots(slots)
+            storage = [{"itemId": "stone", "quantity": 99}] * (STORAGE_CAPACITY - 1) + [{"itemId": "wheat", "quantity": 98}]
+            with self.database.connection() as connection:
+                connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps(storage),))
+            ws.send(json.dumps({"type": "storage", "action": "deposit_all"}))
+            inventory = self.receive(ws, "inventory")["inventory"]
+            self.assertEqual(inventory["slots"][0], slots[0])
+            self.assertIsNone(inventory["slots"][1])
+            self.assertEqual(inventory["slots"][2:4], slots[2:4])
+            self.assertEqual(inventory["storage"]["slots"][-1]["quantity"], 99)
+            # Single-stack failure must leave both persisted containers unchanged.
+            ws.send(json.dumps({"type": "storage", "action": "deposit", "slot_index": 0, "item_id": "wheat", "quantity": 99}))
+            self.assertEqual(self.receive(ws, "inventory")["inventory"], inventory)
+            self.assertIn("已满", self.receive(ws, "action_result")["message"])
+            with self.database.connection() as connection:
+                connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps([None] * STORAGE_CAPACITY),))
 
     def test_thresher_hold_cancel_complete_and_persist(self):
         ws, welcome = self.open_player()

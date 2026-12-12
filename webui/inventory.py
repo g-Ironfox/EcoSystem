@@ -1,7 +1,8 @@
-"""Inventory rules shared by persistence and gameplay; no client-supplied quantities."""
+"""Inventory rules shared by persistence and gameplay; validate quantities on the server."""
 from copy import deepcopy
 
 CAPACITY = 24
+STORAGE_CAPACITY = 192
 STACK_LIMIT = 99
 GROWTH_SECONDS = 60
 ITEMS = {
@@ -72,6 +73,23 @@ def change_item(slots, item_id, delta):
     return result
 
 
+
+def transfer_stack(source, destination, slot_index, item_id, quantity):
+    """Move exactly the observed source stack; never fall back to another stack."""
+    if type(slot_index) is not int or not 0 <= slot_index < len(source):
+        raise InventoryError("无效的物品格，请重新打开箱子")
+    if item_id not in ITEMS or type(quantity) is not int or not 1 <= quantity <= STACK_LIMIT:
+        raise InventoryError("无效的物品操作")
+    slot = source[slot_index]
+    if not slot or slot["itemId"] != item_id or slot["quantity"] != quantity:
+        raise InventoryError("这个格子的物品已变化，请按最新内容重试")
+    # Plan insertion first so capacity failure leaves both containers untouched.
+    target = change_item(destination, item_id, quantity)
+    origin = deepcopy(source)
+    origin[slot_index] = None
+    return origin, target
+
+
 def sort_slots(slots):
     totals = {}
     for slot in slots:
@@ -86,6 +104,10 @@ def sort_slots(slots):
 
 def inventory_state(slots):
     return {"capacity": CAPACITY, "stackLimit": STACK_LIMIT, "slots": slots, "items": ITEMS}
+
+
+def storage_state(slots):
+    return {"capacity": STORAGE_CAPACITY, "stackLimit": STACK_LIMIT, "slots": slots, "items": ITEMS}
 
 
 def change_items(slots, changes):

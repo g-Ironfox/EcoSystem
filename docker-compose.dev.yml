@@ -12,9 +12,14 @@
 
 services:
   webui:
-    # Image-built assets live outside /app so this mount cannot hide them.
+    # Serve the Vite bundle from the source bind mount during development.
     volumes:
       - ./webui:/app
+    environment:
+      # The source bind mount also contains the freshly built Vite bundle.
+      # Without this override the image's stale /opt/little-acre/frontend-dist
+      # wins and the browser keeps running an old client after every restart.
+      FRONTEND_DIST: /app/frontend/dist
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     depends_on:
       redis:

@@ -91,6 +91,42 @@ class FarmGame:
 
 
 class WheatFarmerTests(unittest.TestCase):
+    def food_farmer(self, slots, satiety=70, document=None):
+        document = document or {"terrain": [], "objects": [{"id": "oven", "type": "oven", "x": 8.5, "y": 8}]}
+        inventory = inventory_state(slots)
+        inventory.update({"satiety": satiety, "starvationSeconds": 0,
+                          "starvationLimitSeconds": 600, "lifeState": "alive"})
+        farmer = WheatFarmer({"player": {"id": "farmer", "x": 272, "y": 272,
+                                          "moving": False}, "world": WORLD,
+                             "map": document, "inventory": inventory}, 0, 1, speed=80)
+        farmer.receive({"type": "state", "plots": {}, "serverTime": 1000000}, 1000)
+        farmer.receive({"type": "inventory", "inventory": inventory}, 1000)
+        return farmer
+
+    def test_food_is_consumed_before_starvation_becomes_critical(self):
+        slots = change_item(starter_slots(), "bread", 1)
+        farmer = self.food_farmer(slots, satiety=60)
+        actions = farmer.decide(1000.1, .1)
+        self.assertEqual(actions, [{"type": "eat", "item_id": "bread"}])
+        self.assertEqual(farmer.phase, "eating")
+
+    def test_food_chain_selects_oven_and_predicts_busy_machine(self):
+        slots = change_item(starter_slots(), "dough", 1)
+        farmer = self.food_farmer(slots, satiety=70)
+        actions = farmer.decide(1000.1, .1)
+        self.assertEqual(actions[-1]["type"], "machine")
+        self.assertEqual(actions[-1]["action"], "start")
+        self.assertEqual(actions[-1]["machine_id"], "oven")
+
+        busy = self.food_farmer(slots, satiety=35)
+        busy.receive({"type": "machine", "actorId": "other", "machineId": "oven",
+                      "jobId": "other-job", "state": "working", "elapsedMs": 1000,
+                      "durationMs": 15000}, 1000)
+        busy.decide(1000.1, .1)
+        self.assertAlmostEqual(busy._machine_wait("oven", 1000.1), 13.9, places=1)
+        self.assertFalse(any(action.get("machine_id") == "oven" and action.get("action") == "start"
+                             for action in busy.decide(1000.2, .1)))
+
     def test_two_real_crop_and_thresher_cycles_replenish_seeds(self):
         game = FarmGame()
         game.until(lambda: game.farmer.batches == 2

@@ -8,6 +8,7 @@ import woodWallUrl from './assets/wood-wall.png';
 import { machineTextures } from './machine-assets';
 import { MachineInteraction, MachinePanel, nearestMachine, machineAtPoint, isMachineType, machineDefinitions, type MachineEvent, type MachineSnapshot, type HoldSource } from './machine-interaction';
 import { InventoryUI } from './inventory';
+import { StorageUI } from './storage';
 import satietyFull from './assets/satiety-full.svg';
 import satietyOkay from './assets/satiety-okay.svg';
 import satietyLow from './assets/satiety-low.svg';
@@ -66,8 +67,15 @@ const inventoryUI = new InventoryUI(
   observerMode,
   eatFood,
 );
+const storageUI = new StorageUI((action, stack) => {
+  if (!canControl()) { notify('连接农场后才能操作箱子'); return; }
+  sceneRef?.cancelMachine();
+  send({ type: 'storage', action, storage_id: storageUI.storageId, ...stack });
+});
 
 inventoryUI.setReadOnly(observerMode);
+storageUI.setReadOnly(observerMode);
+document.querySelector('#storage-interact')?.addEventListener('click', () => sceneRef?.openStorage());
 document.querySelector('#satiety-indicator')?.addEventListener('click', () => inventoryUI.openFood());
 
 const connectionLabel = document.querySelector<HTMLElement>('#connection-label')!;
@@ -117,6 +125,20 @@ function canControl() {
   return sessionReady && !observerMode && !characterDead && reconnectAllowed && socket?.readyState === WebSocket.OPEN;
 }
 
+function uiOpen() { return inventoryUI.isOpen || storageUI.isOpen; }
+
+function nearestStorage(map: MapDocument, x: number, y: number) {
+  return (map.objects ?? []).filter(obj => obj.type === 'crate')
+    .map(crate => ({ crate, distance: Math.hypot(x - crate.x * TILE, y - crate.y * TILE) }))
+    .filter(entry => entry.distance <= 64).sort((a, b) => a.distance - b.distance)[0]?.crate;
+}
+
+function storageAtPoint(map: MapDocument, x: number, y: number) {
+  return (map.objects ?? []).find(obj => obj.type === 'crate'
+    && x >= obj.x * TILE - 16 && x < obj.x * TILE + 16
+    && y >= obj.y * TILE - 32 && y < obj.y * TILE);
+}
+
 function send(data: object) {
   if (canControl()) socket!.send(JSON.stringify(data));
 }
@@ -148,10 +170,12 @@ function connect() {
     if (data.inventory) {
       hotbar.update(data.inventory);
       inventoryUI.update(data.inventory);
+      storageUI.update(data.inventory, data.storageId);
       const wasDead = characterDead;
       characterDead = data.inventory.lifeState === 'dead';
       inventoryUI.setReadOnly(observerMode || characterDead);
       hotbar.setReadOnly(observerMode || characterDead);
+      storageUI.setReadOnly(observerMode || characterDead);
       document.body.classList.toggle('dead-mode', characterDead);
       if (characterDead && !wasDead) sceneRef?.cancelMachine();
       updateSatiety(data.inventory.satiety, data.inventory);
@@ -167,6 +191,7 @@ function connect() {
       sceneRef?.receiveMachine(data);
       return;
     }
+    if (data.type === 'storage' && data.storage) { storageUI.updateStorage(data.storage, data.storageId); return; }
     if (data.type === 'action_result') { notify(data.message); return; }
     if (data.type === 'error') {
       sceneRef?.cancelMachine();
@@ -198,6 +223,7 @@ function connect() {
       document.body.classList.toggle('observer-mode', observerMode);
       inventoryUI.setReadOnly(observerMode || characterDead);
       hotbar.setReadOnly(observerMode || characterDead);
+      storageUI.setReadOnly(observerMode || characterDead);
       updateModeToggle();
       playerId = data.playerId;
       connectionId = data.connectionId;
@@ -277,6 +303,8 @@ class FarmScene extends Phaser.Scene {
   private machineInteraction?: MachineInteraction;
   private machinePanel?: MachinePanel;
   private machineLabels = new Map<string, Phaser.GameObjects.Text>();
+  private storageHighlight?: Phaser.GameObjects.Rectangle;
+  private storagePrompt = document.querySelector<HTMLButtonElement>('#storage-interact')!;
 
   constructor() { super('farm'); }
 
@@ -296,15 +324,26 @@ class FarmScene extends Phaser.Scene {
     this.machinePanel = new MachinePanel(document.querySelector<HTMLElement>('#machine-panel')!, machineTextures);
     this.keys = this.input.keyboard!.addKeys('W,A,S,D,SPACE') as Record<string, Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.removeCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.input.keyboard!.on('keydown-E', (event: KeyboardEvent) => {
+      if (!canControl() || event.repeat || uiOpen()) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.hotbar-slot, #storage-interact')) return;
+      if (nearestStorage(currentMap, this.player.x, this.player.y)) {
+        event.preventDefault();
+        this.openStorage();
+      }
+    });
     this.input.keyboard!.on('keydown-SPACE', (event: KeyboardEvent) => {
       if (observerMode || event.repeat) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('button, a, input, textarea, select, [contenteditable]') && !target.closest('.hotbar-slot')) return;
-      if (!inventoryUI.isOpen) {
+      if (!uiOpen()) {
         event.preventDefault();
         const machine = nearestMachine(currentMap, this.player.x, this.player.y);
         const hand = hotbar.selection;
         if (hand && hotbar.state?.items[hand.id]?.edible) { eatFood(hand.id); return; }
+        const crate = nearestStorage(currentMap, this.player.x, this.player.y);
+        if (crate && !machine) { this.openStorage(crate); return; }
         const matchesMachine = machine && hand && hand.id in machineDefinitions[machine.type as keyof typeof machineDefinitions].input;
         if (machine && (matchesMachine || !plotActionFor(hand, hotbar.state))) this.beginMachine(machine, 'keyboard');
         else this.useHeldItem();
@@ -312,7 +351,12 @@ class FarmScene extends Phaser.Scene {
     });
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (observerMode) return;
-      if (inventoryUI.isOpen || pointer.button !== 0) return;
+      if (uiOpen() || pointer.button !== 0) return;
+      const crate = storageAtPoint(currentMap, pointer.worldX, pointer.worldY);
+      if (crate) {
+        this.openStorage(crate);
+        return;
+      }
       const machine = machineAtPoint(currentMap, pointer.worldX, pointer.worldY);
       if (machine) { this.beginMachine(machine, 'pointer'); return; }
       const tile = this.tileAt(pointer.worldX, pointer.worldY);
@@ -338,6 +382,8 @@ class FarmScene extends Phaser.Scene {
     });
     this.highlight = this.add.rectangle(0, 0, TILE - 4, TILE - 4, 0xfff5b5, 0.17)
       .setStrokeStyle(2, 0xfff1a3, 0.95).setDepth(7);
+    this.storageHighlight = this.add.rectangle(0, 0, 36, 34, 0xffefae, 0.12)
+      .setStrokeStyle(2, 0xffefae, 0.95).setDepth(10001).setVisible(false);
     this.player = this.makeActor('you', 8 * TILE, 6 * TILE, 'farmer-0', true);
     this.playerBody = this.player.getByName('body') as Phaser.GameObjects.Image;
     if (welcomePlayer) this.syncLocalPosition(welcomePlayer, true);
@@ -379,17 +425,17 @@ class FarmScene extends Phaser.Scene {
     this.mapRenderer?.sync(mapWithPlots(map, plots));
     const machine = this.machineInteraction?.job?.machine;
     if (machine && !map.objects.some(obj => obj.id === machine.id && obj.type === machine.type && obj.x === machine.x && obj.y === machine.y)) this.cancelMachine();
-    const machines = map.objects.filter(obj => isMachineType(obj.type));
+    const machines = map.objects.filter(obj => isMachineType(obj.type) || obj.type === 'crate');
     for (const [id, label] of this.machineLabels) {
       if (!machines.some(obj => obj.id === id)) { label.destroy(); this.machineLabels.delete(id); }
     }
     for (const obj of machines) {
       let label = this.machineLabels.get(obj.id);
       if (!label) {
-        label = this.add.text(0, 0, machineDefinitions[obj.type as keyof typeof machineDefinitions].name, { fontFamily: 'Arial, sans-serif', fontSize: '9px', color: '#fff0bf', stroke: '#514536', strokeThickness: 3 }).setOrigin(.5).setDepth(10000);
+        label = this.add.text(0, 0, obj.type === 'crate' ? '公共箱子' : machineDefinitions[obj.type as keyof typeof machineDefinitions].name, { fontFamily: 'Arial, sans-serif', fontSize: '9px', color: '#fff0bf', stroke: '#514536', strokeThickness: 3 }).setOrigin(.5).setDepth(10000);
         this.machineLabels.set(obj.id, label);
       }
-      label.setText(machineDefinitions[obj.type as keyof typeof machineDefinitions].name);
+      label.setText(obj.type === 'crate' ? '公共箱子' : machineDefinitions[obj.type as keyof typeof machineDefinitions].name);
       label.setPosition(obj.x * TILE, obj.y * TILE - 39);
     }
     for (const plot of plots.values()) this.drawPlot(plot);
@@ -436,7 +482,7 @@ class FarmScene extends Phaser.Scene {
   }
 
   private beginMachine(machine: MapObject, source: HoldSource) {
-    if (!canControl() || inventoryUI.isOpen) return;
+    if (!canControl() || uiOpen()) return;
     const nearest = nearestMachine({ ...currentMap, objects: [machine] }, this.player.x, this.player.y);
     if (!nearest) { notify(`请靠近${machineDefinitions[machine.type as keyof typeof machineDefinitions].name}，再按住空格或长按机器`); return; }
     const error = machineInputError(hotbar.selection, hotbar.state, machineDefinitions[machine.type as keyof typeof machineDefinitions].input);
@@ -447,19 +493,41 @@ class FarmScene extends Phaser.Scene {
     this.machineInteraction?.start(machine, source, performance.now());
   }
 
+  openStorage(crate = nearestStorage(currentMap, this.player.x, this.player.y)) {
+    if (!canControl() || uiOpen() || !crate) return;
+    if (Math.hypot(this.player.x - crate.x * TILE, this.player.y - crate.y * TILE) > 64) {
+      notify('请靠近箱子再打开 · 靠近后按 E 或点击箱子');
+      return;
+    }
+    this.cancelMachine();
+    // Save the current position before the server checks the next transfer's reach.
+    send({ type: 'move', x: Math.round(this.player.x), y: Math.round(this.player.y), facing: this.facing, moving: false });
+    this.moving = false;
+    storageUI.open(crate.id);
+    send({ type: 'storage', action: 'open', storage_id: crate.id });
+    this.updateStorage(false);
+  }
+
+  private updateStorage(control: boolean) {
+    const crate = control && !uiOpen() ? nearestStorage(currentMap, this.player.x, this.player.y) : undefined;
+    this.storagePrompt.hidden = !crate;
+    this.storageHighlight?.setVisible(Boolean(crate));
+    if (crate) this.storageHighlight?.setPosition(crate.x * TILE, crate.y * TILE - 16);
+  }
+
   private updateMachine(control: boolean) {
     const interaction = this.machineInteraction;
     if (!interaction) return;
-    if (!control || this.moving || inventoryUI.isOpen || document.hidden) interaction.cancel();
+    if (!control || this.moving || uiOpen() || document.hidden) interaction.cancel();
     interaction.tick(performance.now());
     const nearest = nearestMachine(currentMap, this.player.x, this.player.y);
     this.machinePanel?.render(nearest, interaction, nearest ? machineTasks.get(nearest.id) : undefined,
-      performance.now(), control && !inventoryUI.isOpen,
+      performance.now(), control && !uiOpen(),
       nearest ? machineInputError(hotbar.selection, hotbar.state, machineDefinitions[nearest.type as keyof typeof machineDefinitions].input) : undefined);
   }
 
   private useHeldItem(target = this.targetTile()) {
-    if (observerMode || inventoryUI.isOpen) return;
+    if (observerMode || uiOpen()) return;
     if (socket?.readyState !== WebSocket.OPEN) { notify('正在连接农场，请稍等'); return; }
     const food = hotbar.selection;
     if (food && hotbar.state?.items[food.id]?.edible) { eatFood(food.id); return; }
@@ -530,7 +598,7 @@ class FarmScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number) {
-    if (!sessionReady || !reconnectAllowed || socket?.readyState !== WebSocket.OPEN) { this.updateMachine(false); return; }
+    if (!sessionReady || !reconnectAllowed || socket?.readyState !== WebSocket.OPEN) { this.updateMachine(false); this.updateStorage(false); return; }
     const control = canControl();
     if (observerMode) {
       const observed = this.observedMotion.sample(performance.now());
@@ -540,10 +608,10 @@ class FarmScene extends Phaser.Scene {
         this.externallyMoving = Boolean(observed.moving);
       }
     }
-    const left = control && !inventoryUI.isOpen && (this.cursors.left.isDown || this.keys.A.isDown);
-    const right = control && !inventoryUI.isOpen && (this.cursors.right.isDown || this.keys.D.isDown);
-    const up = control && !inventoryUI.isOpen && (this.cursors.up.isDown || this.keys.W.isDown);
-    const down = control && !inventoryUI.isOpen && (this.cursors.down.isDown || this.keys.S.isDown);
+    const left = control && !uiOpen() && (this.cursors.left.isDown || this.keys.A.isDown);
+    const right = control && !uiOpen() && (this.cursors.right.isDown || this.keys.D.isDown);
+    const up = control && !uiOpen() && (this.cursors.up.isDown || this.keys.W.isDown);
+    const down = control && !uiOpen() && (this.cursors.down.isDown || this.keys.S.isDown);
     let dx = Number(right) - Number(left);
     let dy = Number(down) - Number(up);
     const wasMoving = this.moving;
@@ -558,6 +626,7 @@ class FarmScene extends Phaser.Scene {
       this.player.y = Phaser.Math.Clamp(this.player.y + dy * speed, MOVEMENT_MARGIN, ROWS * TILE - MOVEMENT_MARGIN);
     }
     this.updateMachine(control);
+    this.updateStorage(control);
     const walkFrame = (moving: boolean) => moving ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
     this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(!characterDead && (this.moving || this.externallyMoving))));
     for (const [id, actor] of this.actors) {
@@ -601,7 +670,7 @@ document.querySelector('#observer-inventory')?.addEventListener('click', () => i
 window.addEventListener('keydown', (event) => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable]')) return;
   if ((event.key === 'b' || event.key === 'B') && !event.repeat) { event.preventDefault(); inventoryUI.toggle(); return; }
-  if (observerMode || inventoryUI.isOpen || event.repeat) return;
+  if (observerMode || uiOpen() || event.repeat) return;
   if (/^[1-8]$/.test(event.key)) { event.preventDefault(); hotbar.select(Number(event.key) - 1); }
 });
 

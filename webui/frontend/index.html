@@ -34,6 +34,7 @@
               </div>
             </section><div class="toast" id="toast" aria-live="polite"></div></div>
           <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用手持物品</span><span>靠近机器，按住空格加工</span></div>
+          <button class="storage-prompt" id="storage-interact" type="button" aria-label="打开公共箱子" aria-haspopup="dialog" aria-keyshortcuts="E" hidden><span class="storage-prompt-title">公共箱子 <kbd>E</kbd> 打开</span><small>所有角色共享 · 也可点击箱子</small></button>
           <nav class="hotbar" id="hotbar" aria-label="快捷栏"></nav>
         </section>
         <aside class="side-panel collapsed" id="farm-panel">
@@ -44,7 +45,7 @@
             <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
             <button class="text-button" id="clear-farm">重置农田</button>
           </div>
-          <div class="farm-note"><span>✦</span><p>选择底部快捷栏物品后，点击地块或机器进行交互。种子会消耗库存；机器需拿着对应材料并按住空格或长按机器。WASD 移动，1–8 切换快捷栏，B 打开背包。背包中可指定物品栏位；同一物品再次放入会交换位置。</p></div>
+          <div class="farm-note"><span>✦</span><p>选择底部快捷栏物品后，点击地块或机器进行交互。种子会消耗库存；机器需拿着对应材料并按住空格或长按机器。WASD 移动，1–8 切换快捷栏，B 打开背包，靠近箱子按 E 存取物品。背包中可指定物品栏位；同一物品再次放入会交换位置。</p></div>
           <footer>小小农场 · 一起慢慢长大 <a href="/editor.html" target="_blank" rel="noopener">地图编辑器 ↗</a><a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
         </aside>
       </main>
@@ -56,6 +57,16 @@
       <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
       <div class="inventory-detail" id="inventory-detail">选择物品查看用途，放入底部快捷栏即可拿在手上。</div>
       <footer class="backpack-footer"><span id="inventory-note">物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
+    </dialog>
+    <dialog id="storage-dialog" class="storage-dialog" aria-labelledby="storage-title" aria-describedby="storage-status">
+      <header class="backpack-heading"><div><span class="eyebrow">农场设施 · LITTLE ACRE</span><h2 id="storage-title">公共箱子</h2></div><button class="icon-button" id="close-storage" aria-label="关闭箱子">×</button></header>
+      <p class="backpack-status" id="storage-status" aria-live="polite">正在读取箱子…</p>
+      <div class="storage-toolbar"><span>点击一格存入或取出该格物品（每格最多 99 个）</span><button class="text-button" id="deposit-all" title="批量存入背包中的收获和材料">存入全部材料</button></div>
+      <div class="storage-columns">
+        <section><h3>我的背包</h3><div class="storage-grid" id="storage-inventory-grid" role="group" aria-label="背包物品"></div></section>
+        <section><h3>箱子</h3><div class="storage-grid" id="storage-grid" role="group" aria-label="箱内物品"></div></section>
+      </div>
+      <footer class="backpack-footer"><span>箱子容量 192 格，所有角色共享</span><span>Esc 关闭</span></footer>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

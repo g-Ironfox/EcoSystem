@@ -39,6 +39,7 @@ function client(mode = 'observer') {
     close() { this.readyState = 3; this.handlers.get('close')?.({ code: 1000 }); }
   }
   class Inventory { isOpen = false; update() {} setReadOnly() {} }
+  class Storage { isOpen = false; update() {} setReadOnly() {} open() { this.isOpen = true; } }
   class Hotbar {
     model = new handModel.HotbarModel();
     state = { items: itemDefinitions, slots: ['hoe', 'water', 'scythe'].map(itemId => ({ itemId, quantity: 1 })) };
@@ -50,8 +51,8 @@ function client(mode = 'observer') {
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
-    "const satietyFull='full', satietyOkay='okay', satietyLow='low', satietyHungry='hungry';\n" + mainJs + '\nreturn { FarmScene, send, hotbar, setMap: map => currentMap = map };')(phaser, Inventory, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
+  const app = new Function('Phaser', 'InventoryUI', 'StorageUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
+    "const satietyFull='full', satietyOkay='okay', satietyLow='low', satietyHungry='hungry';\n" + mainJs + '\nreturn { FarmScene, send, hotbar, storageUI, setMap: map => currentMap = map };')(phaser, Inventory, Storage, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
     { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, Hotbar, handModel.plotActionFor, handModel.machineInputError, handModel.itemQuantity, machineModel.isMachineType, machineModel.machineDefinitions);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };
@@ -273,4 +274,68 @@ test('death stops control and revival restores it on the existing connection', (
   c.scene.update(16, 16);
   assert.ok(c.scene.player.x > before);
   assert.equal(c.elements.get('#life-status').hidden, true);
+});
+
+
+test('chest hint follows interaction range and hides while a dialog is open', () => {
+  const c = client('player'); c.welcome('player');
+  c.scene.keys.D.isDown = false; c.scene.cursors.right.isDown = false;
+  c.setMap({ terrain: [], objects: [{ id: 'chest', type: 'crate', x: 10, y: 6 }] });
+  c.scene.update(0, 16);
+  const hint = c.elements.get('#storage-interact');
+  assert.equal(hint.hidden, false, '64 pixels is within reach');
+  c.scene.player.x = 255;
+  c.scene.update(16, 16);
+  assert.equal(hint.hidden, true, '65 pixels is outside reach');
+  c.scene.player.x = 256;
+  c.scene.update(32, 16);
+  assert.equal(hint.hidden, false);
+  c.scene.openStorage();
+  assert.equal(c.storageUI.isOpen, true);
+  assert.equal(hint.hidden, true);
+  assert.deepEqual(c.socket.sent.slice(-2), [
+    { type: 'move', x: 256, y: 192, facing: 'down', moving: false },
+    { type: 'storage', action: 'open', storage_id: 'chest' },
+  ]);
+  c.storageUI.isOpen = false;
+  c.scene.update(48, 16);
+  assert.equal(hint.hidden, false);
+  c.socket.close(); c.scene.update(64, 16);
+  assert.equal(hint.hidden, true);
+});
+
+test('chest remains usable beside a machine with food in hand', () => {
+  const c = client('player'); c.welcome('player');
+  c.setMap({ terrain: [], objects: [
+    { id: 'chest', type: 'crate', x: 8, y: 6 },
+    { id: 'mill', type: 'stone-mill', x: 8, y: 6 },
+  ] });
+  c.hotbar.model.assign('bread', 7);
+  c.hotbar.update({ slots: [{ itemId: 'bread', quantity: 1 }], items: { bread: { edible: true } } });
+  c.scene.openStorage();
+  assert.equal(c.storageUI.isOpen, true);
+  assert.ok(c.socket.sent.every(message => message.type === 'move' || message.type === 'storage'), 'opening a chest neither eats nor starts processing');
+  assert.deepEqual(c.socket.sent.at(-1), { type: 'storage', action: 'open', storage_id: 'chest' });
+});
+
+test('clicking a reachable chest works even when a different chest is closer', () => {
+  const c = client('player'); c.welcome('player');
+  const near = { id: 'near', type: 'crate', x: 8, y: 6 };
+  const clicked = { id: 'clicked', type: 'crate', x: 9, y: 6 };
+  c.setMap({ terrain: [], objects: [near, clicked] });
+  c.scene.openStorage(clicked);
+  assert.equal(c.storageUI.isOpen, true);
+  assert.deepEqual(c.socket.sent.at(-1), { type: 'storage', action: 'open', storage_id: 'clicked' });
+});
+
+test('out of reach and read only sessions cannot open chests or show an action', () => {
+  for (const mode of ['player', 'observer']) {
+    const c = client(mode); c.welcome(mode);
+    c.scene.keys.D.isDown = false; c.scene.cursors.right.isDown = false;
+    c.setMap({ terrain: [], objects: [{ id: 'chest', type: 'crate', x: mode === 'player' ? 20 : 8, y: 6 }] });
+    c.scene.openStorage(); c.scene.update(0, 16);
+    assert.equal(c.storageUI.isOpen, false);
+    assert.equal(c.elements.get('#storage-interact').hidden, true);
+    assert.equal(c.socket.sent.length, 0);
+  }
 });
