@@ -1,0 +1,82 @@
+{
+  "captured_at": "2026-12-13",
+  "purpose": "Investigate Stardew Valley as a direct implementation reference for the project’s pixel-art asset pipeline; separate creator statements, official screenshots, and community technical documentation.",
+  "sources": [
+    {
+      "id": "SDV-DEV-03",
+      "kind": "primary developer log",
+      "title": "Mini Dev Update #3",
+      "date": "2013-04-15",
+      "url": "https://www.stardewvalley.net/mini-dev-update-3/",
+      "supports": [
+        "smaller portraits drawn faster",
+        "enough clothing/style remained legible to creator"
+      ],
+      "not_evidence_of": [
+        "complete final art pipeline",
+        "all later portrait formats"
+      ]
+    },
+    {
+      "id": "SDV-DEV-04",
+      "kind": "primary developer log",
+      "title": "Mini Dev Update #4",
+      "date": "2013-05-05",
+      "url": "https://www.stardewvalley.net/mini-dev-update-4/",
+      "supports": [
+        "redrew taller characters",
+        "raised mine diggable walls to fit taller character",
+        "redrew broad environment areas and interiors",
+        "NPC portraits planned with at least four expressions",
+        "artist’s stated goal for small visual details"
+      ],
+      "not_evidence_of": [
+        "exact production software or original source file layout"
+      ]
+    },
+    {
+      "id": "SDV-PRESS",
+      "kind": "official game press page",
+      "title": "Stardew Valley Press",
+      "date": "current page accessed 2026-12-13",
+      "url": "https://www.stardewvalley.net/press/",
+      "supports": [
+        "game description, official screenshots, official factsheet"
+      ]
+    },
+    {
+      "id": "SDV-SHOT-DAY",
+      "kind": "official screenshot",
+      "title": "farm_day_1920x1080.png",
+      "date": "current page accessed 2026-12-13",
+      "url": "https://www.stardewvalley.net/presskit/Stardew%20Valley/images/farm_day_1920x1080.png",
+      "supports": [
+        "direct visual observation of character-to-map scale and farm scene composition"
+      ]
+    },
+    {
+      "id": "SDV-SHOT-NIGHT",
+      "kind": "official screenshot",
+      "title": "NightMarket.png",
+      "date": "current page accessed 2026-12-13",
+      "url": "https://www.stardewvalley.net/presskit/Stardew%20Valley/images/NightMarket.png",
+      "supports": [
+        "direct visual observation of dark palette, light points, stalls, boats, and night market composition"
+      ]
+    },
+    {
+      "id": "SDV-WIKI-NPC",
+      "kind": "community technical documentation",
+      "title": "Modding:NPC data",
+      "url": "https://stardewvalleywiki.com/Modding:NPC_data",
+      "supports": [
+        "public runtime conventions for NPC sprite sheets, portraits, frame roles, conditional appearances, data references"
+      ],
+      "not_primary_source": true
+    }
+  ],
+  "limits": [
+    "No local Stardew Valley installation was found at common Steam paths checked.",
+    "Official press screenshots were viewed, but original game texture files and native project sources were not inspected or copied."
+  ]
+}

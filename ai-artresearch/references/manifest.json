@@ -1,0 +1,143 @@
+{
+  "captured_at": "2026-12-12",
+  "local_snapshots": [
+    {
+      "path": "snapshots/existing-wave01-lineup.png",
+      "source": "webui/frontend/public/art/characters/lineup.png"
+    },
+    {
+      "path": "snapshots/existing-wave03-lineup.png",
+      "source": "webui/frontend/public/art/characters/48/wave-03/lineup.png"
+    },
+    {
+      "path": "snapshots/existing-wave03-in-world.png",
+      "source": "webui/frontend/public/art/characters/48/wave-03/in-world.png"
+    },
+    {
+      "path": "snapshots/official-visual-reference-board.png",
+      "source": "本地研究观察板，由已归档参考与项目自有资产生成"
+    },
+    {
+      "path": "snapshots/visual-audit-wave03.png",
+      "source": "本地研究观察板，由已归档参考与项目自有资产生成"
+    }
+  ],
+  "external_sources": [
+    {
+      "title": "星布谷地官方移动端首页",
+      "url": "https://planet.hoyoverse.com/m/zh-cn/home",
+      "use": "官方定位、世界和活动语境"
+    },
+    {
+      "title": "星布谷地官方角色页",
+      "url": "https://planet.hoyoverse.com/zh-cn/home?tab=1",
+      "use": "角色介绍与日常行为观察"
+    },
+    {
+      "title": "星布谷地官方新闻页",
+      "url": "https://planet.hoyoverse.com/zh-cn/news?detail=167486",
+      "use": "季节活动与持续运营语境"
+    },
+    {
+      "title": "澎湃新闻制作团队访谈",
+      "url": "https://www.thepaper.cn/newsDetail_forward_34598484",
+      "use": "人格、背景、口癖、专属动作、轮廓和色彩等制作方法的事实记录"
+    },
+    {
+      "title": "日本国际交流基金 月见学习资料",
+      "url": "https://www.hirogaru-nihongo.jpf.go.jp/en/hoshi/article-en/tsukimi/",
+      "use": "月見的读法、赏月、秋季与收获季语境",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "Kotobank 月見辞书条目",
+      "url": "https://kotobank.jp/word/%E6%9C%88%E8%A6%8B-99138",
+      "use": "月見的多义项：赏月、月见料理、历史礼仪",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "明日方舟官方站",
+      "url": "https://ak.hypergryph.com/",
+      "use": "官方产品和运营页面入口"
+    },
+    {
+      "title": "月禾资料页",
+      "url": "https://wiki.biligame.com/arknights/%E6%9C%88%E7%A6%BE",
+      "use": "自然意象代号与角色背景的例子"
+    },
+    {
+      "title": "苍苔资料页",
+      "url": "https://wiki.biligame.com/arknights/%E8%8B%8D%E8%8B%94",
+      "use": "代号、本名、地域与生活背景并存的例子"
+    },
+    {
+      "title": "日本动画昵称形成研究",
+      "url": "https://orgs.gmu.edu/wpill/texts/issue_10/Pearlswig_2022.pdf",
+      "use": "动画媒介中昵称的语音结构观察"
+    },
+    {
+      "title": "派对浪客诸葛孔明 动画官方角色页",
+      "url": "https://paripikoumei-anime.com/tv/character/",
+      "use": "月見英子的人物姓名与日常职业；不推断作者命名意图",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "富士电视台 派对浪客诸葛孔明 人物关系图",
+      "url": "https://www.fujitv.co.jp/paripikoumei/chart/",
+      "use": "月見英子的读音つきみ・えいこ",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "明日方舟 部分寻访规则调整说明 2023-03-23",
+      "url": "https://ak.hypergryph.com/news/2023033352.html",
+      "use": "官方名单内的多种命名形式；不用于推断各名语源或2026卡池状态",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "夏目友人帐 官方角色总览",
+      "url": "https://www.natsume-anime.jp/character",
+      "use": "ニャンコ先生／斑双称呼与各类人物名的并存",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "夏目友人帐 官方角色页 ニャンコ先生／斑",
+      "url": "https://www.natsume-anime.jp/character/%E3%83%8B%E3%83%A3%E3%83%B3%E3%82%B3%E5%85%88%E7%94%9F%EF%BC%8F%E6%96%91",
+      "use": "称呼、形态与共同生活关系的事实",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "宝石之国 官方角色页 PHOSPHOPHYLLITE",
+      "url": "https://www.land-of-the-lustrous.com/chara/phosphophyllite.html",
+      "use": "已直接读取官方角色页：角色名、硬度、脆弱性与博物志编纂工作",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "宝石之国 官方第一话故事梗概",
+      "url": "https://www.land-of-the-lustrous.com/story/01.html",
+      "use": "脆弱性、行动限制与初次工作的剧情关系",
+      "reviewed_at": "2026-12-12"
+    },
+    {
+      "title": "COLOPL 白猫2024圣诞活动公告",
+      "url": "https://colopl.co.jp/news/pressrelease/2024121301.php",
+      "use": "官方对ツキミ的梦境、团子商人与赏月联系；不认定官方汉字姓名",
+      "reviewed_at": "2026-12-12"
+    }
+  ],
+  "external_images": {
+    "downloaded": true,
+    "reason": "仅为研究和观察板保存少量官方角色或宣传图；本地索引区分直接观察、官方文字事实与研究推测，不视为作者意图。",
+    "index": "references/visual-source-index.json",
+    "count": 7
+  },
+  "naming_followup_at": "2026-12-12",
+  "naming_followup_note": "notes/03-tsukimi-arknights-anime-comparison.md",
+  "visual_followup_at": "2026-12-12",
+  "visual_followup_note": "notes/04-visual-language-followup.md",
+  "visual_observation_board": "snapshots/official-visual-reference-board.png",
+  "visual_audit_board": "snapshots/visual-audit-wave03.png",
+  "visual_source_index": "references/visual-source-index.json",
+  "pixel_asset_followup_at": "2026-12-13",
+  "pixel_asset_followup_note": "notes/05-stardew-pixel-asset-study.md",
+  "pixel_asset_source_index": "references/pixel-art-source-index.json"
+}

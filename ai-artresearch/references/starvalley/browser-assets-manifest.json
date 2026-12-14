@@ -1,0 +1,21 @@
+{
+  "assets": [
+    {
+      "contentType": "image/webp",
+      "id": "9a6428f8d0f7c2d0",
+      "kind": "image",
+      "name": "2055dd65b13ef83757f0b2876483e8e7_5223443274785651645.png",
+      "path": "C:\\Users\\33633\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{c9ee1371-fa13-4208-9f91-19df51ab2a85}\\Temp/browser-use/assets/5f1214e7-a991-4266-89d2-198f46a07994/9a6428f8d0f7c2d0.png",
+      "url": "https://fastcdn.hoyoverse.com/mi18n/hyg_global/m20260717hy2gujnke8/upload/2055dd65b13ef83757f0b2876483e8e7_5223443274785651645.png?x-oss-process=image/format,webp/quality,Q_90"
+    },
+    {
+      "contentType": "image/webp",
+      "id": "1b75a302c9c51a4e",
+      "kind": "image",
+      "name": "be523f9ebacaa5ff9297cf56a56c2c9f_3410491688381071712.png",
+      "path": "C:\\Users\\33633\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{c9ee1371-fa13-4208-9f91-19df51ab2a85}\\Temp/browser-use/assets/5f1214e7-a991-4266-89d2-198f46a07994/1b75a302c9c51a4e.png",
+      "url": "https://fastcdn.hoyoverse.com/mi18n/hyg_global/m20260717hy2gujnke8/upload/be523f9ebacaa5ff9297cf56a56c2c9f_3410491688381071712.png?x-oss-process=image/format,webp/quality,Q_100"
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,29 @@
+{
+  "assets": [
+    {
+      "contentType": "image/png",
+      "id": "ac4c889bc34aadd3",
+      "kind": "image",
+      "name": "01.png",
+      "path": "C:\\Users\\33633\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{c9ee1371-fa13-4208-9f91-19df51ab2a85}\\Temp/browser-use/assets/82d6efce-33fa-4fba-8d39-eae73ae27f02/ac4c889bc34aadd3.png",
+      "url": "https://tamakomarket.com/img/character/midori/01.png"
+    },
+    {
+      "contentType": "image/png",
+      "id": "a184581507684583",
+      "kind": "image",
+      "name": "01.png",
+      "path": "C:\\Users\\33633\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{c9ee1371-fa13-4208-9f91-19df51ab2a85}\\Temp/browser-use/assets/82d6efce-33fa-4fba-8d39-eae73ae27f02/a184581507684583.png",
+      "url": "https://tamakomarket.com/img/character/kanna/01.png"
+    },
+    {
+      "contentType": "image/png",
+      "id": "2e30fc5e654c1328",
+      "kind": "image",
+      "name": "01.png",
+      "path": "C:\\Users\\33633\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{c9ee1371-fa13-4208-9f91-19df51ab2a85}\\Temp/browser-use/assets/82d6efce-33fa-4fba-8d39-eae73ae27f02/2e30fc5e654c1328.png",
+      "url": "https://tamakomarket.com/img/character/shiori/01.png"
+    }
+  ],
+  "failures": []
+}

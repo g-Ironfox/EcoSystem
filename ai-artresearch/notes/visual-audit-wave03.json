@@ -1,0 +1,62 @@
+[
+  {
+    "id": "yuejian",
+    "name": "月见",
+    "native_size": [
+      32,
+      48
+    ],
+    "alpha_bbox": [
+      2,
+      1,
+      30,
+      47
+    ],
+    "sha256": "0e2acdfbc2319b33b7dbaf47829906db591e0caae9a4ace5b343f72cdcace1ce"
+  },
+  {
+    "id": "feiyu",
+    "name": "绯羽",
+    "native_size": [
+      32,
+      48
+    ],
+    "alpha_bbox": [
+      2,
+      2,
+      29,
+      47
+    ],
+    "sha256": "15f1d19da0b82b16c11d2c0656e02fb476e871d6fb853b4e327ac04f2472aaa6"
+  },
+  {
+    "id": "youbai",
+    "name": "柚白",
+    "native_size": [
+      32,
+      48
+    ],
+    "alpha_bbox": [
+      3,
+      1,
+      28,
+      47
+    ],
+    "sha256": "0f7225012a29fece9e9b763233fb76894e94f94bde8abe43ee87e597d32e6373"
+  },
+  {
+    "id": "canglin",
+    "name": "苍凛",
+    "native_size": [
+      32,
+      48
+    ],
+    "alpha_bbox": [
+      5,
+      1,
+      30,
+      47
+    ],
+    "sha256": "56eb084c5264e44aa5fd18a1987b2fc7a929cde60293bf815b7d42768593ebe6"
+  }
+]

@@ -1,0 +1,97 @@
+{
+  "captured_at": "2026-12-12",
+  "evidence_policy": "observed = directly visible; official_fact = explicitly stated on the official page; interpretation = research inference, not confirmed authorial intent",
+  "sources": [
+    {
+      "id": "SV01",
+      "work": "星布谷地",
+      "subject": "云果",
+      "page_url": "https://planet.hoyoverse.com/zh-cn/home?tab=1",
+      "asset_url": "https://fastcdn.hoyoverse.com/mi18n/hyg_global/m20260717hy2gujnke8/upload/2055dd65b13ef83757f0b2876483e8e7_5223443274785651645.png?x-oss-process=image/format,webp/quality,Q_90",
+      "local_path": "references/starvalley/xingbuguodi-character-01.webp",
+      "format": "image/webp",
+      "observed": "角色与果园、果实、藤架、小生物共同出现；橙色蓬发、绿色衣物、篮子和大尾巴。",
+      "official_fact": "官方页面介绍其种植、检查作物生长及胆小腼腆、容易受惊。",
+      "interpretation": "插画把生活环境一并纳入人物印象；这是对呈现方式的分析，不是已证实的作者意图。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "SV02",
+      "work": "星布谷地",
+      "subject": "宣传场景（非单独角色设定图）",
+      "page_url": "https://planet.hoyoverse.com/zh-cn/home",
+      "asset_url": "https://fastcdn.hoyoverse.com/mi18n/hyg_global/m20260717hy2gujnke8/upload/be523f9ebacaa5ff9297cf56a56c2c9f_3410491688381071712.png?x-oss-process=image/format,webp/quality,Q_100",
+      "local_path": "references/starvalley/xingbuguodi-character-02.webp",
+      "format": "image/webp",
+      "observed": "乘船人物、花田、巨大月形景物与星夜共同构成宣传场景，画面含宣传文字。",
+      "official_fact": "来自作品官方首页宣传素材。",
+      "interpretation": "仅用于观察人物与环境如何共同传递季节和氛围，不作为第二位角色的设定依据。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "TM-MIDORI",
+      "work": "玉子市场",
+      "subject": "常盘绿",
+      "page_url": "https://tamakomarket.com/character/2/",
+      "asset_url": "https://tamakomarket.com/img/character/midori/01.png",
+      "local_path": "references/tamako/tamako-midori.png",
+      "format": "image/png",
+      "observed": "袖口、腰线、手放向腰后的姿态与袜色",
+      "official_fact": "角色图取自作品角色页；本条不外推静态造型未明确支持的性格。",
+      "interpretation": "相似公共服装中，穿法和姿态可以形成个人差异；这是视觉分析，不是作者意图。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "TM-KANNA",
+      "work": "玉子市场",
+      "subject": "牧野神奈",
+      "page_url": "https://tamakomarket.com/character/2/",
+      "asset_url": "https://tamakomarket.com/img/character/kanna/01.png",
+      "local_path": "references/tamako/tamako-kanna.png",
+      "format": "image/png",
+      "observed": "蓬松短发、宽松上衣和较展开的手臂姿态",
+      "official_fact": "角色图取自作品角色页；本条不外推静态造型未明确支持的性格。",
+      "interpretation": "相似公共服装中，穿法和姿态可以形成个人差异；这是视觉分析，不是作者意图。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "TM-SHIORI",
+      "work": "玉子市场",
+      "subject": "朝雾史织",
+      "page_url": "https://tamakomarket.com/character/2/",
+      "asset_url": "https://tamakomarket.com/img/character/shiori/01.png",
+      "local_path": "references/tamako/tamako-shiori.png",
+      "format": "image/png",
+      "observed": "眼镜、小束发、外层开衫和较收拢的姿态",
+      "official_fact": "角色图取自作品角色页；本条不外推静态造型未明确支持的性格。",
+      "interpretation": "相似公共服装中，穿法和姿态可以形成个人差异；这是视觉分析，不是作者意图。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "AK-AMIYA",
+      "work": "明日方舟 TV 动画",
+      "subject": "阿米娅",
+      "page_url": "https://arknights-anime.jp/character/Amiya",
+      "asset_url": "https://webusstatic.yo-star.com/ark_anime/assets/%E9%98%BF%E7%B1%B3%E5%A8%85.47dd9a2b.png",
+      "local_path": "references/arknights-anime/arknights-anime-amiya.png",
+      "format": "image/png",
+      "observed": "长耳、宽深色外套、亮色内层与集中的青蓝色块。",
+      "official_fact": "官方 TV 动画人物设定图；简介说明其承担领导职责。",
+      "interpretation": "外层体量与内层亮色形成阅读层级；与责任感的关联只是分析推测。",
+      "captured_at": "2026-12-12"
+    },
+    {
+      "id": "AK-SWIRE",
+      "work": "明日方舟 TV 动画",
+      "subject": "诗怀雅",
+      "page_url": "https://arknights-anime.jp/character/Swire",
+      "asset_url": "https://webusstatic.yo-star.com/ark_anime/assets/%E8%AF%97%E6%80%80%E9%9B%85.f7dba63b.png",
+      "local_path": "references/arknights-anime/arknights-anime-swire.png",
+      "format": "image/png",
+      "observed": "偏置帽、宽外套、橙色腰带与斜肩带、条纹尾巴和叉腰姿态。",
+      "official_fact": "官方 TV 动画人物设定图；简介提及其警务职位与好强等特点。",
+      "interpretation": "统一职业结构与个人穿着细节并存；动画设定图不代表游戏精英化立绘或时装。",
+      "captured_at": "2026-12-12"
+    }
+  ]
+}
