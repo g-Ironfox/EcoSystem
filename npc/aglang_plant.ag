@@ -1,0 +1,22 @@
+struct Event { int kind; int status; };
+struct Action { int kind; int x; int y; };
+
+// Events: 1 = joined, 2 = action finished. Status 0 = success.
+// Actions: 0 = wait, 1 = move to tile center, 2 = plant wheat.
+struct Action decide(const struct Event *events, int count, int x, int y, int *stage) {
+    for (int i = 0; i < count; i++) {
+        struct Event event = events[i];
+        if (*stage == 0 && event.kind == 1) {
+            *stage = 1;
+            return (struct Action){1, x, y};
+        }
+        if (event.kind == 2) {
+            if (*stage == 1 && event.status == 0) {
+                *stage = 2;
+                return (struct Action){2, x, y};
+            }
+            *stage = 3;
+        }
+    }
+    return (struct Action){0, 0, 0};
+}

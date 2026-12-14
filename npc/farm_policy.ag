@@ -1,0 +1,98 @@
+// ABI shared with action_runtime.py. IDs are indices into this decision's snapshot.
+enum ActionKind { WAIT, MOVE_TO, TILL, PLANT, WATER, HARVEST, MACHINE, EAT, DEPOSIT, CONTINUE, INTERRUPT };
+enum EventKind { STATE = 1, DONE, MAP, INVENTORY, PLOT, MACHINE_EVENT, TIMER };
+enum Outcome { SUCCESS, REJECTED, TIMEOUT, INTERRUPTED };
+struct Event { int kind; int action; int target; int outcome; };
+// WAIT can request a monotonic wake time; zero waits for an event only.
+struct Action { int kind; int target; double wake_at; };
+struct Field { double x; double y; int soil; int crop; double matures; };
+struct Object { double x; double y; int kind; int busy; };
+struct View {
+    double now; double server_time; double x; double y; double speed;
+    double satiety; double survival;
+    int ready; int dead; int hoe; int seeds; int water; int scythe;
+    int wheat; int flour; int dough; int bread; int used; int surplus;
+    int active; int target; int target_changed; int can_interrupt;
+};
+struct Memory { double retry_at; };
+
+double abs_dist(double a) { return a < 0.0 ? -a : a; }
+
+struct Action decide(const struct Event *events, int count, struct View v,
+                     const struct Field *fields, int nf,
+                     const struct Object *objects, int no, struct Memory *m) {
+    if (v.active) {
+        if (v.can_interrupt && v.target_changed) return (struct Action){INTERRUPT, 0, 0.0};
+        if (v.active == MOVE_TO && v.target < 0 && -v.target <= no
+            && objects[-v.target - 1].busy) return (struct Action){INTERRUPT, 0, 0.0};
+        return (struct Action){CONTINUE, 0, 0.0};
+    }
+    for (int i = 0; i < count; i++) {
+        if (events[i].kind == DONE && events[i].outcome != SUCCESS)
+            m->retry_at = v.now + 2.0;
+    }
+    if (!v.ready || v.dead) return (struct Action){WAIT, 0, 0.0};
+    if (v.now < m->retry_at) return (struct Action){WAIT, 0, m->retry_at};
+    if (v.bread && (v.satiety <= 65.0 || v.survival <= 120.0))
+        return (struct Action){EAT, 0, 0.0};
+
+    double best = 0.0;
+    int target = 0;
+    int action = WAIT;
+    double distance = 0.0;
+    double wake = 0.0;
+    if (v.bread && v.satiety > 65.0) wake = v.now + (v.satiety - 65.0) * 60.0;
+    if (!v.bread && v.satiety > 80.0 && (v.dough || v.flour || v.seeds >= 4 || v.wheat))
+        wake = v.now + (v.satiety - 80.0) * 60.0;
+    for (int i = 0; i < nf; i++) {
+        struct Field f = fields[i];
+        int kind = WAIT;
+        double value = 0.0;
+        if (f.crop == 1 && v.scythe && f.matures > v.server_time) {
+            double maturity = v.now + (f.matures - v.server_time);
+            if (!wake || maturity < wake) wake = maturity;
+        }
+        if (f.crop == 1 && f.matures >= 0.0 && v.server_time >= f.matures && v.scythe) {
+            kind = HARVEST; value = 3000.0;
+        } else if (f.crop == 1 && f.matures < 0.0 && v.water) {
+            kind = WATER; value = 2500.0;
+        } else if (!f.crop && v.seeds) {
+            if (f.soil) { kind = PLANT; value = 90.0; }
+            else if (v.hoe) { kind = TILL; value = 38.0; }
+        }
+        double d = abs_dist(f.x - v.x) + abs_dist(f.y - v.y);
+        double score = value / (1.0 + d / v.speed);
+        if (score > best) { best = score; target = i; action = kind; distance = d; }
+    }
+
+    int food = 0;
+    int urgent = v.satiety <= 45.0 || v.survival <= 180.0;
+    if (!v.bread && (v.satiety <= 80.0 || urgent)) {
+        if (v.dough) food = 4;
+        else if (v.flour) food = 3;
+        else if (v.seeds >= 4) food = 2;
+        else if (v.wheat) food = 1;
+    }
+    for (int i = 0; i < no; i++) {
+        struct Object obj = objects[i];
+        if (obj.busy) continue;
+        int kind = MACHINE;
+        double value = 0.0;
+        double duration = obj.kind == 4 ? 15.0 : 10.0;
+        if (obj.kind == 5) {
+            if (v.used >= 18 && v.surplus) value = 5000.0;
+            kind = DEPOSIT;
+            duration = 0.0;
+        } else if (food && obj.kind == food) value = urgent ? 4000.0 : 2500.0;
+        else if (obj.kind == 1 && v.wheat) value = v.seeds <= 2 ? 360.0 : 100.0;
+        double d = abs_dist(obj.x - v.x) + abs_dist(obj.y - v.y);
+        double score = value / (1.0 + d / v.speed + duration);
+        if (score > best) { best = score; target = i; action = kind; distance = d; }
+    }
+    if (distance > 0.1) {
+        // Encoding: field targets >= 0, object targets < 0.
+        if (action == MACHINE || action == DEPOSIT) target = -target - 1;
+        return (struct Action){MOVE_TO, target, 0.0};
+    }
+    return (struct Action){action, target, action == WAIT ? wake : 0.0};
+}

@@ -118,12 +118,7 @@ Eating food reduces hunger. Current food values:
 
 ## NPC System
 
-NPC code is in the \
-pc/\ directory. \service.py\ manages NPC lifecycle: each NPC connects through WebSocket, maintains connection, handles reconnection, and reports status to a health endpoint.
-
-\arming.py\ contains WheatFarmer decision logic. WheatFarmer observes world state, checks inventory and hunger, plans next action (plant wheat, harvest wheat, use machines, eat food), and sends WebSocket messages identical to player actions.
-
-WheatFarmer is deterministic Python code. The decision module is pluggable: any planning algorithm that reads world state and emits WebSocket messages can control an NPC.
+`npc/farm_policy.ag` selects one action per call to `decide`. The Python executor in `npc/action_runtime.py` processes server events and handles movement, machine heartbeats and confirmations. Decisions are at least 100 ms apart. New events can trigger `CONTINUE` or `INTERRUPT` during an action; without new events, the action runs to completion. See [NPC operations](npc/README.md).
 
 NPCs and players use the same WebSocket API. The server cannot distinguish between player-initiated and NPC-initiated actions. This design allows testing NPC behavior against the same validation rules as player actions.
 
@@ -165,7 +160,7 @@ Admin panel has no authentication.
 
 **Frontend**: Phaser 3 + Vite + TypeScript
 
-**NPC**: Python + WebSocketClient + WheatFarmer decision logic
+**NPC**: Python + WebSocketClient + AgLang decision logic
 
 **Deployment**: Docker Compose with hot reload for development
 
@@ -319,14 +314,15 @@ Lifecycle and integration tests require PostgreSQL and start real FastAPI servic
 │   └── tests/                  # Backend and integration tests
 └── npc/
     ├── service.py              # NPC runtime and connection lifecycle
-    ├── farming.py              # WheatFarmer decision layer
+    ├── farm_policy.ag          # AgLang decision layer
+    ├── action_runtime.py       # WebSocket action executor
     ├── behavior.py             # NPC definitions and movement strategy
     └── tests/                  # NPC behavior and integration tests
 ```
 
 ## Scope
 
-The system supports multiplayer farming with autonomous NPCs through a unified WebSocket API. NPCs use deterministic Python strategies (WheatFarmer); the decision module is pluggable. Movement stays within world bounds without obstacle pathfinding. Tile state and machine tasks are in room memory. Redis stores NPC settings and transient process status. Admin panel has no authentication.
+The system supports multiplayer farming with autonomous NPCs through a unified WebSocket API. NPCs use an embedded AgLang policy; the decision module is pluggable. Movement stays within world bounds without obstacle pathfinding. Tile state and machine tasks are in room memory. Redis stores NPC settings and transient process status. Admin panel has no authentication.
 
 ## References
 

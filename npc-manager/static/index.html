@@ -2,15 +2,21 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>住民管理 · Little Acre</title><link rel="stylesheet" href="/static/style.css">
 <main><header><div><small>LITTLE ACRE　/　NPC MANAGER</small><h1>住民管理</h1></div><span id="sync">正在连接…</span></header>
-<section><strong id="summary"></strong><select id="filter" aria-label="筛选房间"><option value="">全部房间</option></select></section>
-<p id="notice" role="status"></p><div id="list"></div></main>
-<dialog id="editor"><form id="settings">
+<div class="workspace">
+<section class="roster" aria-label="角色列表">
+<div class="toolbar"><strong id="summary"></strong><select id="filter" aria-label="筛选房间"><option value="">全部房间</option></select></div>
+<div id="list"></div></section>
+<section id="editor" aria-label="角色设置">
+<p id="empty">未选择角色</p>
+<form id="settings" hidden>
 <h2 id="title"></h2><p id="status"></p>
+<fieldset id="inputs">
 <label>启用住民<input type="checkbox" name="enabled"></label>
 <label>所属房间<select name="room" required></select></label>
 <label>移动速度 (px/s)<input name="speed" type="number" min="0" max="200" step="any" required></label>
 <label>决策频率 (Hz)<input name="tick_hz" type="number" min="1" max="30" step="any" required></label>
 <label>随机种子<input name="seed" type="number" min="-9007199254740991" max="9007199254740991" required></label>
-<p>保存后仅重启该住民。切换房间不会迁移背包和位置。</p><p id="error" role="alert"></p>
-<footer><button type="button" id="cancel">取消</button><button id="save">保存并应用</button></footer>
-</form></dialog><script src="/static/app.js"></script></html>
+</fieldset>
+<p id="notice" role="status"></p><p id="error" role="alert"></p>
+<footer><button type="button" id="cancel">重置</button><button id="save">保存并应用</button></footer>
+</form></section></div></main><script src="/static/app.js"></script></html>

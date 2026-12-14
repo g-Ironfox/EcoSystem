@@ -15,7 +15,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from websockets.sync.client import connect
 
 from .behavior import RESIDENTS, Resident
-from .farming import WheatFarmer
+from .action_runtime import ActionRuntime
 
 LOG = logging.getLogger("little-acre.npc")
 
@@ -84,26 +84,33 @@ class NpcController(threading.Thread):
         return f"{self.settings.game_url.rstrip('/')}/ws/{quote(self.settings.room, safe='')}?{query}"
 
     def _control(self, socket: Any, welcome: dict[str, Any]) -> None:
-        farmer = WheatFarmer(welcome, self.slot, self.residents, self.settings.speed)
+        with ActionRuntime(welcome, self.slot, self.residents, self.settings.speed) as farmer:
+            self._execute(socket, farmer)
+
+    def _execute(self, socket: Any, farmer: ActionRuntime) -> None:
         self._update(connected=True, phase=farmer.phase, x=farmer.x, y=farmer.y, last_error=None,
                      connections=self.status()["connections"] + 1)
         LOG.info("%s joined room %s on %s", self.resident.name, self.settings.room, self.name)
-        # The decision loop is the only place that chooses NPC actions. It runs
-        # often enough to maintain the server-owned machine hold lease.
+        # Executor ticks drive movement and holds independently of AgLang decisions.
         period = min(1 / self.settings.tick_hz, farmer.HEARTBEAT_SECONDS)
         previous = time.monotonic()
         deadline = previous
         while not self.stop_event.is_set():
             now = time.monotonic()
-            if now >= deadline:
-                payloads = farmer.decide(now, now - previous)
-                previous, deadline = now, now + period
+            tick_due = now >= deadline
+            decision_at = farmer.decision_at()
+            if tick_due or (decision_at is not None and now >= decision_at):
+                payloads = farmer.step(now, now - previous, tick=tick_due)
+                if tick_due:
+                    previous, deadline = now, now + period
                 for payload in payloads:
                     socket.send(json.dumps(payload))
                 self._update(phase=farmer.phase, x=farmer.x, y=farmer.y,
                              field=farmer.field, batches=farmer.batches, last_error=farmer.last_error)
+            decision_at = farmer.decision_at()
+            next_wake = deadline if decision_at is None else min(deadline, decision_at)
             try:
-                incoming = json.loads(socket.recv(timeout=max(0.001, min(deadline - time.monotonic(), 0.2))))
+                incoming = json.loads(socket.recv(timeout=max(0.001, min(next_wake - time.monotonic(), 0.2))))
             except TimeoutError:
                 continue
             if incoming.get("type") == "error":
