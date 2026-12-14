@@ -56,9 +56,12 @@ class UserIntegrationTests(unittest.TestCase):
         cls.database.cleanup()
 
     def setUp(self):
+        self.api("POST", "/api/admin/rooms", {"room_id": "test"})
         self.user_id = f"test-{uuid.uuid4().hex[:10]}"
 
     def api(self, method="GET", path="/api/admin/users", data=None):
+        if path.startswith(('/api/admin/users', '/api/me')) and 'room_id=' not in path:
+            path += ('&' if '?' in path else '?') + 'room_id=test'
         request = Request(
             self.base + path,
             data=None if data is None else json.dumps(data).encode(),
@@ -80,6 +83,38 @@ class UserIntegrationTests(unittest.TestCase):
 
     def current(self):
         return next(user for user in self.api()[1] if user["user_id"] == self.user_id)
+
+    def test_world_management_and_save_isolation(self):
+        a = "a-" + self.user_id
+        b = "b-" + self.user_id
+        for room in (a, b):
+            self.assertEqual(self.api("POST", "/api/admin/rooms", {"room_id": room})[0], 201)
+        self.assertEqual(self.api(path="/api/map")[0], 422)
+        self.assertEqual(self.api(path="/api/map?room_id=missing-world")[0], 404)
+        _, original = self.api(path=f"/api/map?room_id={a}")
+        _, untouched = self.api(path=f"/api/map?room_id={b}")
+        document = {**original["map"], "name": "World A"}
+        self.assertEqual(self.api("PUT", f"/api/admin/map?room_id={a}",
+                                  {"map": document, "expectedRevision": original["revision"]})[0], 200)
+        self.assertEqual(self.api(path=f"/api/map?room_id={b}")[1], untouched)
+        with connect(f"ws://127.0.0.1:{self.port}/ws/{a}?user_id={self.user_id}") as player:
+            self.assertEqual(self.receive_type(player, "welcome")["roomId"], a)
+            player.send(json.dumps({"type": "plot", "action": "hoe", "x": 70, "y": 46}))
+            self.receive_type(player, "plot")
+            self.assertEqual(self.api("POST", f"/api/admin/rooms/{a}/reset")[0], 409)
+            self.assertEqual(self.api("POST", f"/api/admin/rooms/{a}/disable")[0], 200)
+            self.assertEqual(self.receive_type(player, "error")["message"], "Room disabled")
+        self.assertEqual(self.api(path=f"/api/rooms/{a}")[0], 403)
+        self.assertEqual(self.api("POST", f"/api/admin/rooms/{a}/enable")[0], 200)
+        self.assertIn("70,46", self.api(path=f"/api/rooms/{a}")[1]["plots"])
+        self.assertFalse(self.api(path=f"/api/rooms/{b}")[1]["plots"])
+        for action in ("disable", "reset", "enable"):
+            self.assertEqual(self.api("POST", f"/api/admin/rooms/{a}/{action}")[0], 200)
+        self.assertFalse(self.api(path=f"/api/rooms/{a}")[1]["plots"])
+        self.assertEqual(self.api(path=f"/api/map?room_id={b}")[1], untouched)
+        for action in ("disable", "delete"):
+            self.assertEqual(self.api("POST", f"/api/admin/rooms/{a}/{action}")[0], 200)
+        self.assertEqual(self.api(path=f"/api/rooms/{a}")[0], 404)
 
     def test_crud_and_validation(self):
         body = {"user_id": self.user_id, "display_name": "麦子"}
@@ -126,6 +161,7 @@ class UserIntegrationTests(unittest.TestCase):
 
     def test_expanded_world_movement_and_farming_bounds(self):
         room = f"world-{uuid.uuid4().hex[:10]}"
+        self.api("POST", "/api/admin/rooms", {"room_id": room})
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id={self.user_id}", open_timeout=3) as player:
             welcome = json.loads(player.recv(timeout=3))
             self.assertEqual(welcome["world"], {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1})
@@ -154,6 +190,7 @@ class UserIntegrationTests(unittest.TestCase):
 
     def test_npc_receives_expanded_world_and_can_enter_extension(self):
         room = f"npc-world-{uuid.uuid4().hex[:10]}"
+        self.api("POST", "/api/admin/rooms", {"room_id": room})
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=xinghe", open_timeout=3) as npc:
             welcome = json.loads(npc.recv(timeout=3))
             self.assertEqual(welcome["world"], {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1})
@@ -174,6 +211,8 @@ class UserIntegrationTests(unittest.TestCase):
 
 
     def api_as(self, method, path, data=None, user_id=None):
+        if path.startswith(('/api/admin/users', '/api/me')) and 'room_id=' not in path:
+            path += ('&' if '?' in path else '?') + 'room_id=test'
         request = Request(self.base + path, data=None if data is None else json.dumps(data).encode(),
                           headers={"Content-Type": "application/json", "X-User-Id": user_id or self.user_id}, method=method)
         try:
@@ -314,12 +353,13 @@ class UserIntegrationTests(unittest.TestCase):
 
     def test_background_flush_persists_last_http_movement_without_another_action(self):
         room_id = "tail-" + self.user_id
+        self.api("POST", "/api/admin/rooms", {"room_id": room_id})
         for x in (300, 301, 302):
             self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room_id}",
                                        {"type": "move", "x": x, "y": 350, "facing": "right"})[0], 200)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            with self.database.connection() as connection:
+            with self.database.connection(room_id) as connection:
                 row = connection.execute("SELECT x, y, facing FROM player_positions WHERE room_id = %s AND user_id = %s",
                                          (room_id, self.user_id)).fetchone()
             if row and row["x"] == 302:
@@ -331,6 +371,7 @@ class UserIntegrationTests(unittest.TestCase):
 
     def test_http_actor_can_leave_without_leaking_a_room_entity(self):
         room = "api-" + self.user_id
+        self.api("POST", "/api/admin/rooms", {"room_id": room})
         self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room}", {"type": "move", "x": 200, "y": 200})[0], 200)
         self.assertIn(self.user_id, self.api(path=f"/api/rooms/{room}")[1]["players"])
         self.assertEqual(self.api_as("POST", f"/api/me/actions?room_id={room}", {"type": "leave"})[0], 200)

@@ -67,6 +67,7 @@ class MachineRulesTests(unittest.TestCase):
 
 class MachineActionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.enterContext(main.worlds.bind(main.worlds.Runtime("test", "unused", {})))
         self.now = 100
         self.slots = [{"itemId": "wheat", "quantity": 2}] + [None] * (CAPACITY - 1)
         self.player = copy.deepcopy(PLAYER)

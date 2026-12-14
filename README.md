@@ -10,7 +10,13 @@ Players join the farm through a browser. NPCs run as separate Python processes. 
 
 <p align="center"><sub>Farm interface showing characters, inventory, buildings, storage, processing facilities and farmland.</sub></p>
 
-## Shared World
+## Isolated Worlds
+
+A room is an independent game world. Open `/admin.html` to create a room, then join at `/?room_id=meadow&user_id=farmer-001` (or enter the room ID on `/`). WebSockets use `/ws/{room_id}?user_id=...`; gameplay, map, and character HTTP endpoints require the `room_id` query parameter, except `/api/rooms/{room_id}` which takes it in the path. Set `NPC_ROOM` to an existing room before starting its NPC service.
+
+Each room has its own PostgreSQL schema for characters, inventory and nutrition, chests, positions, map revisions and plots. Online players and current machine jobs are room-local and transient. Static artwork and game rules are shared. Run a single WebUI worker; live game state is not synchronized between processes.
+
+The room console can enable or disable a world and manage its characters and map. Reset or deletion requires the room to be disabled. On upgrade, back up PostgreSQL and stop the old WebUI before starting the new one: the first startup moves former shared state to `meadow`. Other rooms with saved positions retain those positions and character profiles, but start with fresh inventories, maps and storage. Legacy in-memory plots cannot be migrated.
 
 Players and NPCs operate on a 72×48 tile grid rendered with Phaser. Each character has a name, skin, 24-slot inventory, hunger level, and position. Players in the same room see identical world state updated in real time.
 

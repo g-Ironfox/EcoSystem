@@ -2,18 +2,31 @@
 import os
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 import psycopg
 from psycopg.rows import dict_row
 
 
-@contextmanager
+world_schema = ContextVar("world_schema", default=None)
+
+
 def db_session():
+    return _session(world_schema.get())
+
+
+def registry_session():
+    return _session(os.environ.get("POSTGRES_SCHEMA", "public"))
+
+
+@contextmanager
+def _session(schema):
     required = ("POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         raise RuntimeError("PostgreSQL configuration required: " + ", ".join(missing))
-    schema = os.environ.get("POSTGRES_SCHEMA", "public")
+    if schema is None:
+        raise RuntimeError("Game data requires a bound world")
     if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
         raise RuntimeError("Invalid POSTGRES_SCHEMA")
     with psycopg.connect(

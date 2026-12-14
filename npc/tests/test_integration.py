@@ -13,7 +13,7 @@ from unittest.mock import patch
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
@@ -73,9 +73,13 @@ class NpcIntegrationTests(unittest.TestCase):
         fixture.start()
         self.addCleanup(fixture.stop)
         self.room = "npc-test-" + uuid.uuid4().hex[:8]
+        with urlopen(Request(self.base + "/api/admin/rooms", method="POST",
+                             headers={"Content-Type": "application/json"},
+                             data=json.dumps({"room_id": self.room}).encode()), timeout=3):
+            pass
 
     def users(self):
-        with urlopen(self.base + "/api/admin/users", timeout=3) as response:
+        with urlopen(self.base + "/api/admin/users?room_id=" + self.room, timeout=3) as response:
             return json.load(response)
 
     def npc(self, **overrides):

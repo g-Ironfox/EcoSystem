@@ -20,12 +20,28 @@ const count = document.querySelector<HTMLElement>('#user-count')!;
 const statusLine = document.querySelector<HTMLElement>('#status-line')!;
 const form = document.querySelector<HTMLFormElement>('#create-form')!;
 
+type Room = { room_id: string; active: boolean; online: number; observers: number };
+const roomSelect = document.querySelector<HTMLSelectElement>('#room-select')!;
+const roomUsers = document.querySelector<HTMLElement>('#room-users')!;
+const editor = document.querySelector<HTMLAnchorElement>('#room-editor')!;
+const game = document.querySelector<HTMLAnchorElement>('#room-game')!;
+const summary = document.querySelector<HTMLElement>('#room-summary')!;
+const roomForm = document.querySelector<HTMLFormElement>('#create-room')!;
+const toggle = document.querySelector<HTMLButtonElement>('#toggle-room')!;
+const reset = document.querySelector<HTMLButtonElement>('#reset-room')!;
+const removeRoom = document.querySelector<HTMLButtonElement>('#delete-room')!;
+let selected = new URLSearchParams(location.search).get('room_id') ?? '';
+let room: Room | undefined;
+let loadVersion = 0;
+const roomQuery = () => new URLSearchParams({ room_id: selected });
+
 function showStatus(message: string, error = false) {
   statusLine.textContent = message;
   statusLine.classList.toggle('error', error);
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  if (path.startsWith('/api/admin/users')) path += `?${roomQuery()}`;
   const response = await fetch(path, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
@@ -126,7 +142,7 @@ function render(users: User[]) {
     const enter = document.createElement('a');
     enter.className = 'action-button enter-game';
     enter.textContent = '进入游戏';
-    enter.href = `/?user_id=${encodeURIComponent(user.user_id)}`;
+    enter.href = `/?${new URLSearchParams({ room_id: selected, user_id: user.user_id })}`;
     actions.append(enter);
     if (dead) {
       const revive = document.createElement('button');
@@ -148,10 +164,56 @@ function render(users: User[]) {
 }
 
 async function load() {
-  rows.innerHTML = '<tr><td colspan="5" class="empty">正在加载用户…</td></tr>';
-  try { render(await api<User[]>('/api/admin/users')); }
-  catch (error) { rows.innerHTML = '<tr><td colspan="5" class="empty">无法加载用户列表</td></tr>'; showStatus((error as Error).message, true); }
+  const version = ++loadVersion;
+  roomUsers.hidden = true;
+  for (const button of [toggle, reset, removeRoom]) button.disabled = true;
+  try {
+    const rooms = await api<Room[]>('/api/admin/rooms');
+    if (version !== loadVersion) return;
+    room = rooms.find(candidate => candidate.room_id === selected) ?? rooms[0];
+    selected = room?.room_id ?? '';
+    roomSelect.replaceChildren(...rooms.map(candidate => new Option(candidate.room_id, candidate.room_id)));
+    roomSelect.value = selected;
+    history.replaceState(null, '', `/admin.html${selected ? `?${roomQuery()}` : ''}`);
+    toggle.textContent = room?.active ? '停用' : '启用';
+    toggle.disabled = !room;
+    reset.disabled = removeRoom.disabled = !room || room.active;
+    summary.textContent = !room ? '暂无房间' : room.active ? `${room.online} 位在线 · ${room.observers} 个观察连接` : '已停用';
+    editor.hidden = !room?.active;
+    editor.href = `/editor.html?${roomQuery()}`;
+    game.href = room?.active ? `/?${roomQuery()}` : '/';
+    if (!room?.active) return;
+    const users = await api<User[]>('/api/admin/users');
+    if (version === loadVersion) { render(users); roomUsers.hidden = false; }
+  } catch (error) { if (version === loadVersion) showStatus((error as Error).message, true); }
 }
+
+roomSelect.addEventListener('change', () => { selected = roomSelect.value; void load(); });
+roomForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const room_id = String(new FormData(roomForm).get('room_id'));
+  try {
+    await api('/api/admin/rooms', { method: 'POST', body: JSON.stringify({ room_id }) });
+    selected = room_id;
+    roomForm.reset();
+    await load();
+    showStatus('房间已创建');
+  } catch (error) { showStatus((error as Error).message, true); }
+});
+
+async function manageRoom(action: 'enable' | 'disable' | 'reset' | 'delete') {
+  if (!room) return;
+  if ((action === 'reset' || action === 'delete') && !window.confirm(`确定${action === 'reset' ? '重置' : '删除'} ${selected}？该房间的所有存档进度将丢失。`)) return;
+  for (const button of [toggle, reset, removeRoom]) button.disabled = true;
+  try {
+    await api(`/api/admin/rooms/${encodeURIComponent(selected)}/${action}`, { method: 'POST' });
+    await load();
+    showStatus('房间状态已更新');
+  } catch (error) { await load(); showStatus((error as Error).message, true); }
+}
+toggle.addEventListener('click', () => void manageRoom(room?.active ? 'disable' : 'enable'));
+reset.addEventListener('click', () => void manageRoom('reset'));
+removeRoom.addEventListener('click', () => void manageRoom('delete'));
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();

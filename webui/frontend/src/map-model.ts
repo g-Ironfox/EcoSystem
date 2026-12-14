@@ -51,8 +51,8 @@ export function validateMap(input: unknown): MapDocument {
   return cloneMap(m as MapDocument);
 }
 
-export async function readMap(): Promise<MapResponse> {
-  const response = await fetch('/api/map', { cache: 'no-store' });
+export async function readMap(roomId: string): Promise<MapResponse> {
+  const response = await fetch(`/api/map?room_id=${encodeURIComponent(roomId)}`, { cache: 'no-store' });
   if (!response.ok) throw new Error('地图加载失败，请检查服务后重试');
   const data = await response.json() as MapResponse;
   data.map = validateMap(data.map);

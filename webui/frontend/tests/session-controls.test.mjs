@@ -19,7 +19,7 @@ const source = await readFile(new URL('../src/main.ts', import.meta.url), 'utf8'
 const itemDefinitions = Object.fromEntries(Object.entries({ hoe: 'hoe', water: 'water', scythe: 'harvest', turnip_seed: 'seed', wheat_seed: 'seed' }).map(([id, plotAction]) => [id, { name: id, plotAction }]));
 const mainJs = compile(source.replace(/^import .*;$/gm, ''));
 
-function client(mode = 'observer') {
+function client(mode = 'observer', room = 'world-test') {
   const elements = new Map();
   const element = selector => {
     if (!elements.has(selector)) elements.set(selector, {
@@ -29,7 +29,7 @@ function client(mode = 'observer') {
     return elements.get(selector);
   };
   const document = { querySelector: element, querySelectorAll: () => [], body: element('body') };
-  const location = new URL('http://localhost/?user_id=target&mode=' + mode);
+  const location = new URL('http://localhost/?user_id=target&mode=' + mode + (room ? '&room_id=' + room : ''));
   class Socket {
     static OPEN = 1;
     static latest;
@@ -340,4 +340,10 @@ test('out of reach and read only sessions cannot open chests or show an action',
     assert.equal(c.elements.get('#storage-interact').hidden, true);
     assert.equal(c.socket.sent.length, 0);
   }
+});
+
+
+test('room ID is required and used for the WebSocket path', () => {
+  assert.equal(client('player', '').socket, undefined);
+  assert.equal(client('player', 'world-02').socket.url, 'ws://localhost/ws/world-02?user_id=target');
 });

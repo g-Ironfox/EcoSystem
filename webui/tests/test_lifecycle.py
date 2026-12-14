@@ -28,7 +28,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        cls.server = subprocess.Popen([sys.executable, "-c", f"import main, uvicorn; from functools import partial; main.satiety_clock.run = partial(main.satiety_clock.run, interval=.05); uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"], cwd=Path(__file__).resolve().parents[1], env=cls.database.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.server = subprocess.Popen([sys.executable, "-c", f"import main, uvicorn; from functools import partial; from nutrition import OnlineSatiety; original = OnlineSatiety.run; OnlineSatiety.run = lambda self, notify: original(self, notify, interval=.05); uvicorn.run(main.app, host='127.0.0.1', port={cls.port})"], cwd=Path(__file__).resolve().parents[1], env=cls.database.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
             try:
                 with urlopen(cls.base + "/api/health", timeout=1):
@@ -47,13 +47,16 @@ class LifecycleIntegrationTests(unittest.TestCase):
 
     def setUp(self):
         self.user = "life-" + uuid.uuid4().hex[:10]
+        self.api("POST", "/api/admin/rooms", {"room_id": self.user})
         self.path = f"/api/admin/users/{self.user}/revive"
         self.api("GET", f"/api/me/inventory?user_id={self.user}")
         self.slots = [{"itemId": "bread", "quantity": 2}] + [None] * 23
-        with self.database.connection() as connection:
+        with self.database.connection(self.user) as connection:
             connection.execute("UPDATE user_inventories SET body=%s WHERE user_id=%s", (json.dumps(self.slots), self.user))
 
     def api(self, method, path, body=None):
+        if path.startswith(('/api/admin/users', '/api/me')) and 'room_id=' not in path:
+            path += ('&' if '?' in path else '?') + 'room_id=' + self.user
         request = Request(self.base + path, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method=method)
         try:
             response = urlopen(request, timeout=5)
@@ -78,18 +81,20 @@ class LifecycleIntegrationTests(unittest.TestCase):
         self.fail("Expected socket event was not received")
 
     def test_online_death_blocks_actions_survives_restart_and_revives_live(self):
-        with self.database.connection() as connection:
+        with self.database.connection(self.user) as connection:
             connection.execute("UPDATE user_inventories SET satiety=0, starvation_seconds=1.4 WHERE user_id=%s", (self.user,))
         observer, _ = self.open(observer=True)
         player, welcome = self.open()
-        other, _ = self.open(room=self.user + "-other")
+        other_room = self.user + "-other"
+        self.api("POST", "/api/admin/rooms", {"room_id": other_room})
+        other, _ = self.open(room=other_room)
         dead_event = lambda event: event["type"] == "inventory" and event["inventory"]["lifeState"] == "dead"
         dead = self.receive(player, dead_event)["inventory"]
         self.assertEqual(dead["slots"], self.slots)
         self.assertEqual(dead["starvationSeconds"], 2)
         self.assertIsNotNone(dead["diedAt"])
         self.assertEqual(self.receive(observer, dead_event)["inventory"], dead)
-        self.receive(other, dead_event)
+        self.assertEqual(self.api("GET", f"/api/me/inventory?user_id={self.user}&room_id={other_room}")[1]["lifeState"], "alive")
         for action in ({"type": "move", "x": 400, "y": 300}, {"type": "eat", "item_id": "bread"}, {"type": "plot", "action": "hoe", "x": 68, "y": 44}, {"type": "machine", "action": "start", "machine_id": "test", "job_id": "test"}, {"type": "reset"}, {"type": "inventory", "action": "sort"}):
             player.send(json.dumps(action))
             self.assertEqual(self.receive(player, lambda event: event["type"] == "action_result")["status"], 409)
@@ -117,7 +122,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
         self.assertEqual(self.api("POST", "/api/admin/users/missing-life-user/revive")[0], 404)
 
     def test_offline_and_observer_only_do_not_starve_and_eating_resets_hunger(self):
-        with self.database.connection() as connection:
+        with self.database.connection(self.user) as connection:
             connection.execute("UPDATE user_inventories SET satiety=0, starvation_seconds=.25 WHERE user_id=%s", (self.user,))
         observer, welcome = self.open(observer=True)
         time.sleep(.2)
@@ -137,7 +142,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
 
 
     def test_reviving_disabled_character_keeps_account_disabled(self):
-        with self.database.connection() as connection:
+        with self.database.connection(self.user) as connection:
             connection.execute("UPDATE user_inventories SET dead=TRUE, satiety=0, starvation_seconds=2 WHERE user_id=%s", (self.user,))
             connection.execute("UPDATE users SET active=FALSE WHERE user_id=%s", (self.user,))
         self.assertEqual(self.api("POST", self.path)[0], 200)

@@ -37,7 +37,7 @@ class MapIntegrationTests(unittest.TestCase):
         )
         for _ in range(100):
             try:
-                with urlopen(cls.base + "/api/map", timeout=1):
+                with urlopen(cls.base + "/api/health", timeout=1):
                     return
             except (URLError, OSError):
                 if cls.server.poll() is not None:
@@ -53,7 +53,13 @@ class MapIntegrationTests(unittest.TestCase):
         cls.server.wait(timeout=5)
         cls.database.cleanup()
 
+    def setUp(self):
+        self.room = 'maps-' + uuid.uuid4().hex[:8]
+        self.api('POST', '/api/admin/rooms', {'room_id': self.room})
+
     def api(self, method="GET", path="/api/map", body=None):
+        if path in ("/api/map", "/api/admin/map"):
+            path += "?room_id=" + self.room
         request = Request(self.base + path, method=method,
                           data=None if body is None else json.dumps(body).encode(),
                           headers={"Content-Type": "application/json"})
@@ -96,7 +102,7 @@ class MapIntegrationTests(unittest.TestCase):
         document["name"] = "测试地图发布"
         document["terrain"] = [cell for cell in document["terrain"] if (cell["x"], cell["y"]) != (68, 42)]
         document["terrain"].append({"x": 68, "y": 42, "type": "water"})
-        room = "map-" + uuid.uuid4().hex[:8]
+        room = self.room
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=map-test", proxy=None) as player:
             welcome = json.loads(player.recv(timeout=3))
             self.assertEqual(welcome["map"], before["map"])
@@ -158,7 +164,7 @@ class MapIntegrationTests(unittest.TestCase):
             {"x": 68, "y": 42, "type": "soil"},
             {"x": 69, "y": 42, "type": "soil"},
         ])
-        room = "soil-" + uuid.uuid4().hex[:8]
+        room = self.room
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=soil-test", proxy=None) as player:
             player.recv(timeout=3)
             status, saved = self.save(before, document)
@@ -189,7 +195,7 @@ class MapIntegrationTests(unittest.TestCase):
                                if (cell["x"], cell["y"]) not in ((65, 44), (66, 44))]
         status, saved = self.save(before, document)
         self.assertEqual(status, 200)
-        room = "terrain-" + uuid.uuid4().hex[:8]
+        room = self.room
         with connect(f"ws://127.0.0.1:{self.port}/ws/{room}?user_id=terrain-test", proxy=None) as player:
             player.recv(timeout=3)
 

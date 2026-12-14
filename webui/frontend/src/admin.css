@@ -46,3 +46,5 @@ td{padding:11px 15px;border-bottom:1px solid #edf0ea;font-size:11px;color:#606b5
 .skin-select{max-width:150px;padding:4px 6px;border:1px solid #d7dfcf;border-radius:4px;background:#f8faf5;color:#586452;font:inherit;font-size:11px;cursor:pointer}
 
 .state-badge.dead{background:#f0e4dd;color:#925e49}.nutrition-detail{display:block;margin-top:6px;color:#8b826e;font-size:10px}.revive-button{color:#537347;border-color:#b4c5a5;background:#f0f5e9}.actions-cell{flex-wrap:wrap}
+
+.room-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.room-controls select{max-width:16ch;padding:5px}.room-controls span{font-size:12px}#create-room{grid-template-columns:minmax(0,260px) auto;justify-content:start}

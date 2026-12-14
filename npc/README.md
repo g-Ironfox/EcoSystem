@@ -16,7 +16,7 @@ npc_aaagora ── net_bridge ── ws://webui_aaagora:8000/ws/meadow?user_id=x
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-浏览器打开 `http://localhost:5173/?user_id=farmer-001`。农场会显示在线农夫与住民。正式部署使用 `docker compose up -d --build`，默认访问 `http://localhost:8077/`。
+浏览器打开 `http://localhost:5173/?room_id=meadow&user_id=farmer-001`。要使用其他房间，请先在后台创建该房间并设置 `NPC_ROOM`。正式部署使用 `docker compose up -d --build`，默认访问 `http://localhost:8077/`。
 
 只重建、更新 NPC 服务：
 
@@ -53,7 +53,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
-| `NPC_ROOM` | `meadow` | 住民进入的房间；当前游戏前端使用 meadow |
+| `NPC_ROOM` | `meadow` | 住民进入的已创建房间 |
 | `NPC_COUNT` | `15` | 启动名单前 N 位住民，范围 0–15 |
 | `NPC_SPEED` | `40` | 速度，单位 px/s，范围大于 0 且不超过 200 |
 | `NPC_TICK_HZ` | `10` | 控制更新频率，范围 1–30 Hz |

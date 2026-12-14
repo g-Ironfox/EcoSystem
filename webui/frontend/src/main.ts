@@ -43,6 +43,8 @@ let socket: WebSocket | undefined;
 let playerId = '';
 let connectionId = '';
 let welcomePlayer: PlayerData | undefined;
+const roomId = new URLSearchParams(location.search).get('room_id') ?? '';
+const validRoom = /^[A-Za-z0-9_.-]{1,64}$/.test(roomId) && roomId !== '.' && roomId !== '..';
 let userId = new URLSearchParams(location.search).get('user_id')?.trim() ?? '';
 const requestedObserverMode = new URLSearchParams(location.search).get('mode') === 'observer';
 let observerMode = requestedObserverMode;
@@ -145,7 +147,7 @@ function send(data: object) {
 }
 
 function connect() {
-  if (!reconnectAllowed) return;
+  if (!reconnectAllowed || !validRoom) return;
   if (!userId) {
     userId = `guest-${crypto.randomUUID().slice(0, 8)}`;
     const url = new URL(location.href);
@@ -158,14 +160,14 @@ function connect() {
     reconnectAllowed = false;
     return;
   }
-  hotbar.setUser(userId);
+  hotbar.setUser(`${roomId}:${userId}`);
   sessionReady = false;
   machineTasks.clear();
   updateModeToggle();
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({ user_id: userId });
   if (requestedObserverMode) params.set('mode', 'observer');
-  socket = new WebSocket(`${protocol}//${location.host}/ws/meadow?${params}`);
+  socket = new WebSocket(`${protocol}//${location.host}/ws/${encodeURIComponent(roomId)}?${params}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
     if (data.inventory) {
@@ -198,6 +200,9 @@ function connect() {
       sceneRef?.cancelMachine();
       reconnectAllowed = false;
       const messages: Record<string, string> = {
+        'Room not found': '房间不存在，请切换房间',
+        'Room disabled': '房间已停用，请切换房间',
+        'Invalid room_id': '房间 ID 格式不正确',
         'User disabled': '此用户已停用，请联系管理员',
         'User deleted': '此用户已删除',
         'User already connected': '此角色已在其他页面或程序中连接',
@@ -232,9 +237,10 @@ function connect() {
       if (welcomePlayer) sceneRef?.syncLocalPosition(welcomePlayer, true);
       userName = data.displayName;
       connectionLabel.textContent = observerMode ? `${userName} · 观察中` : `${userName} · 已连接`;
-      connectionLabel.title = `用户 ID：${userId}`;
+      connectionLabel.title = `房间：${roomId} · 用户：${userId}`;
       document.querySelector('.connection')?.classList.add('online');
       const home = new URL('/', location.href);
+      home.searchParams.set('room_id', roomId);
       home.searchParams.set('user_id', userId);
       if (observerMode) home.searchParams.set('mode', 'observer');
       document.querySelector<HTMLAnchorElement>('.brand')!.href = home.pathname + home.search;
@@ -659,7 +665,7 @@ class FarmScene extends Phaser.Scene {
   }
 }
 
-const game = new Phaser.Game({
+const game = validRoom ? new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
   width: COLS * TILE,
@@ -669,7 +675,7 @@ const game = new Phaser.Game({
   render: { antialias: false, roundPixels: true },
   scale: { mode: Phaser.Scale.RESIZE, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [FarmScene],
-});
+}) : undefined;
 
 document.querySelector('#observer-inventory')?.addEventListener('click', () => inventoryUI.toggle());
 
@@ -698,7 +704,7 @@ document.querySelector<HTMLButtonElement>('#toggle-panel')?.addEventListener('cl
   button.setAttribute('aria-expanded', String(!collapsed));
 });
 
-window.addEventListener('beforeunload', () => { socket?.close(); game.destroy(true); });
+window.addEventListener('beforeunload', () => { socket?.close(); game?.destroy(true); });
 function updateModeToggle() {
   const modeToggle = document.querySelector<HTMLAnchorElement>('#mode-toggle');
   if (!modeToggle) return;
@@ -713,5 +719,21 @@ function updateModeToggle() {
 if (observerMode) {
   document.querySelector<HTMLElement>('.eyebrow')!.textContent = '只读观察';
   document.querySelector<HTMLElement>('.game-footer')!.textContent = '观察模式 · 可查看农场动态和背包';
+}
+const roomForm = document.querySelector<HTMLFormElement>('#room-join');
+if (roomForm) {
+  document.querySelector<HTMLElement>('#app')!.hidden = !validRoom;
+  roomForm.hidden = validRoom;
+  roomForm.querySelector<HTMLInputElement>('[name=user_id]')!.value = userId;
+  roomForm.querySelector<HTMLInputElement>('[name=mode]')!.value = requestedObserverMode ? 'observer' : '';
+  if (validRoom) {
+    document.querySelector<HTMLElement>('#room-label')!.textContent = roomId;
+    const query = new URLSearchParams({ room_id: roomId });
+    document.querySelectorAll<HTMLAnchorElement>('a[href="/admin.html"]').forEach(a => a.href = `/admin.html?${query}`);
+    query.delete('room_id');
+    if (userId) query.set('user_id', userId);
+    if (requestedObserverMode) query.set('mode', 'observer');
+    document.querySelector<HTMLAnchorElement>('#switch-room')!.href = `/?${query}`;
+  }
 }
 connect();

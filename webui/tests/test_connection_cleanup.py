@@ -41,11 +41,12 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.writer = PositionWriter()
         self.patch_rooms = patch.object(main, "rooms", {})
-        self.patch_writer = patch.object(main, "position_writer", self.writer)
         self.patch_rooms.start()
-        self.patch_writer.start()
         self.addCleanup(self.patch_rooms.stop)
-        self.addCleanup(self.patch_writer.stop)
+        self.runtime = main.worlds.Runtime("test", "unused", main.get_room("test"), writer=self.writer)
+
+    async def asyncSetUp(self):
+        self.enterContext(main.worlds.bind(self.runtime))
         self.player = {"id": "target", "userId": "target", "x": 450, "y": 320, "facing": "left"}
 
     def room(self, room_id="test"):
@@ -59,7 +60,7 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
         room[registry].setdefault("target", set()).add(socket)
         room["sockets"].add(socket)
 
-    async def test_disable_revokes_all_rooms_and_broadcasts_before_slow_save_finishes(self):
+    async def test_disable_revokes_only_current_room_before_slow_save_finishes(self):
         controller, observer = Socket(), Socket()
         room = self.room()
         other_room = self.room("other")
@@ -78,15 +79,16 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(entered.wait(), timeout=1)
                 self.assertTrue(controller.closed)
-                self.assertTrue(observer.closed)
+                self.assertFalse(observer.closed)
                 self.assertEqual(controller.messages[0]["message"], "User disabled")
-                for current in (room, other_room):
+                for current in (room,):
                     self.assertNotIn("target", current["players"])
                     self.assertNotIn("target", current["player_sockets"])
                     self.assertNotIn("target", current["observer_sockets"])
                     self.assertNotIn("target", current["api_players"])
                 self.assertTrue(spectator.messages)
-                self.assertEqual(set(self.writer.pending), {("test", "target"), ("other", "target")})
+                self.assertIn("target", other_room["players"])
+                self.assertEqual(set(self.writer.pending), {("test", "target")})
                 self.assertFalse(task.done())
             finally:
                 release.set()
@@ -133,12 +135,12 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return []
 
-        with patch.object(main, "ensure_user", return_value=user), patch.object(main, "user_inventory", return_value={}), patch.object(main, "load_map", return_value={}), patch.object(main.satiety_clock, "flush", side_effect=slow_flush), patch.object(main, "save_position", new_callable=AsyncMock):
+        with patch.object(main, "ensure_user", return_value=user), patch.object(main, "user_inventory", return_value={}), patch.object(main, "load_map", return_value={}), patch.object(self.runtime.clock, "flush", side_effect=slow_flush), patch.object(main, "save_position", new_callable=AsyncMock):
             task = asyncio.create_task(main.room_socket(controller, "test"))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=1)
                 self.assertNotIn("target", room["player_sockets"])
-                self.assertNotIn("target", main.satiety_clock.sessions)
+                self.assertNotIn("target", self.runtime.clock.sessions)
                 self.assertNotIn(controller, room["sockets"])
             finally:
                 release.set()
@@ -165,7 +167,7 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
         flush.assert_not_awaited()
 
 
-    async def test_death_cancels_machine_and_stops_actor_in_every_room(self):
+    async def test_death_cancels_machine_and_stops_actor_only_in_current_room(self):
         room = self.room()
         other = self.room("other")
         controller, observer = Socket(), Socket()
@@ -180,13 +182,13 @@ class ConnectionCleanupTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(main, "user_inventory", return_value={"lifeState": "dead", "satiety": 0}):
                 await main.sync_inventory("target")
             self.assertTrue(room["players"]["target"]["dead"])
-            self.assertTrue(other["players"]["target"]["dead"])
+            self.assertFalse(other["players"]["target"].get("dead"))
             self.assertFalse(room["players"]["target"]["moving"])
             self.assertFalse(room["machine_jobs"])
             self.assertFalse(room["machine_tasks"])
             self.assertTrue(watcher.cancelling())
             self.assertEqual(controller.messages[-1]["inventory"]["lifeState"], "dead")
-            self.assertEqual(observer.messages[-1]["inventory"]["lifeState"], "dead")
+            self.assertFalse(observer.messages)
         finally:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)

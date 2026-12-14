@@ -12,7 +12,12 @@ import { objectAtGrid, objectGridPosition, objectGeometry, clampGridPosition, gr
 
 type Mode = 'terrain' | 'object' | 'select' | 'erase' | 'pan';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const DRAFT_KEY = 'little-acre-map-draft-v1';
+const roomId = new URLSearchParams(location.search).get('room_id') ?? '';
+const roomQuery = new URLSearchParams({ room_id: roomId });
+const DRAFT_KEY = `little-acre-map-draft-v1:${roomId}`;
+document.querySelector<HTMLAnchorElement>('.editor-brand')!.href = `/admin.html?${roomQuery}`;
+document.querySelector<HTMLAnchorElement>('a[target="_blank"]')!.href = `/?${roomQuery}`;
+if (!roomId) location.replace('/admin.html');
 const TILE = 32;
 let map = cloneMap(DEFAULT_MAP);
 let revision = 0;
@@ -145,7 +150,7 @@ async function save() {
   catch (error) { notify((error as Error).message, true); return; }
   saving = true; updateUI();
   try {
-    const response = await fetch('/api/admin/map', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map: outgoing, expectedRevision: revision }) });
+    const response = await fetch(`/api/admin/map?${roomQuery}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map: outgoing, expectedRevision: revision }) });
     const body = await response.json();
     if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : '地图数据未通过校验，请检查坐标或重新导入');
     const saved = body as MapResponse;
@@ -160,7 +165,7 @@ async function save() {
 async function load(offerDraft = false) {
   if (saving) return;
   try {
-    const data = await readMap();
+    const data = await readMap(roomId);
     map = data.map; revision = data.revision; savedSnapshot = snapshot(); loaded = true;
     selectedId = null; history.length = 0; future.length = 0;
     changed(); updateUI();

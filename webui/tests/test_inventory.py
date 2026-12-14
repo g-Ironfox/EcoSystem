@@ -8,7 +8,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
@@ -149,6 +149,13 @@ class InventoryIntegrationTests(unittest.TestCase):
         self.room = self.user
 
     def open_player(self, user=None, room=None):
+        request = Request(self.base + '/api/admin/rooms', method='POST', headers={'Content-Type': 'application/json'}, data=json.dumps({'room_id': room or self.room}).encode())
+        try:
+            with urlopen(request, timeout=3):
+                pass
+        except HTTPError as error:
+            if error.code != 409:
+                raise
         ws = connect(f"ws://127.0.0.1:{self.port}/ws/{room or self.room}?user_id={user or self.user}", open_timeout=3)
         welcome = json.loads(ws.recv(timeout=3))
         self.assertEqual(welcome["type"], "welcome")
@@ -167,7 +174,7 @@ class InventoryIntegrationTests(unittest.TestCase):
         return self.receive(ws, expected)
 
     def replace_slots(self, slots):
-        with self.database.connection() as connection:
+        with self.database.connection(self.room) as connection:
             connection.execute("UPDATE user_inventories SET body = %s WHERE user_id = %s", (json.dumps(slots), self.user))
 
     def test_storage_stack_transfer_sync_stale_rejection_and_persistence(self):
@@ -178,7 +185,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             ws.send(json.dumps({"type": "move", "x": crate["x"] * 32, "y": crate["y"] * 32, "moving": False}))
             self.replace_slots([{"itemId": "wheat", "quantity": 7}, {"itemId": "wheat", "quantity": 13}] + [None] * (CAPACITY - 2))
             huge = [{"itemId": "wheat", "quantity": 99} for _ in range(40)] + [None] * (STORAGE_CAPACITY - 40)
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps(huge),))
             def transfer(action, index, quantity):
                 ws.send(json.dumps({"type": "storage", "action": action, "slot_index": index, "item_id": "wheat", "quantity": quantity}))
@@ -196,7 +203,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             stale = transfer("withdraw", 30, 99)
             self.assertEqual(stale, inventory)
             self.assertIn("已变化", self.receive(ws, "action_result")["message"])
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 saved = connection.execute("SELECT body FROM game_storage WHERE storage_id = 'main'").fetchone()
                 self.assertEqual(json.loads(saved["body"]), inventory["storage"]["slots"])
                 connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps([None] * STORAGE_CAPACITY),))
@@ -210,7 +217,7 @@ class InventoryIntegrationTests(unittest.TestCase):
                      {"itemId": "hoe", "quantity": 1}, {"itemId": "wheat_seed", "quantity": 6}] + [None] * (CAPACITY - 4)
             self.replace_slots(slots)
             storage = [{"itemId": "stone", "quantity": 99}] * (STORAGE_CAPACITY - 1) + [{"itemId": "wheat", "quantity": 98}]
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps(storage),))
             ws.send(json.dumps({"type": "storage", "action": "deposit_all"}))
             inventory = self.receive(ws, "inventory")["inventory"]
@@ -222,7 +229,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             ws.send(json.dumps({"type": "storage", "action": "deposit", "slot_index": 0, "item_id": "wheat", "quantity": 99}))
             self.assertEqual(self.receive(ws, "inventory")["inventory"], inventory)
             self.assertIn("已满", self.receive(ws, "action_result")["message"])
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE game_storage SET body = %s WHERE storage_id = 'main'", (json.dumps([None] * STORAGE_CAPACITY),))
 
     def test_thresher_hold_cancel_complete_and_persist(self):
@@ -240,7 +247,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             self.assertEqual(machine_action("hold")["state"], "working")
             self.assertEqual(machine_action("cancel")["state"], "cancelled")
             self.assertEqual(machine_action("hold")["state"], "error")
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 row = connection.execute("SELECT body FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
                 self.assertEqual(json.loads(row["body"]), slots)
             self.assertEqual(machine_action("start", "next")["state"], "working")
@@ -254,7 +261,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             inventory = self.receive(ws, "inventory")["inventory"]
             self.assertEqual((count(inventory["slots"], "wheat"), count(inventory["slots"], "wheat_seed"), count(inventory["slots"], "straw")), (1, 2, 1))
             self.assertEqual(machine_action("hold", "next")["state"], "error")
-        with self.database.connection() as connection:
+        with self.database.connection(self.room) as connection:
             row = connection.execute("SELECT body FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
             self.assertEqual(json.loads(row["body"]), inventory["slots"])
 
@@ -265,7 +272,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             self.receive(observer, "welcome")
             self.receive(observer, "state")
             self.replace_slots([{"itemId": "bread", "quantity": 2}] + [None] * (CAPACITY - 1))
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE user_inventories SET satiety = 40 WHERE user_id = %s", (self.user,))
             ws.send(json.dumps({"type": "eat", "item_id": "bread"}))
             inventory = self.receive(ws, "inventory")["inventory"]
@@ -287,7 +294,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             for item_id in ("bread", "wood", "unknown"):
                 ws.send(json.dumps({"type": "eat", "item_id": item_id}))
                 self.assertEqual(self.receive(ws, "action_result")["status"], 409)
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 row = connection.execute("SELECT body, satiety FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
                 self.assertEqual(json.loads(row["body"]), slots)
                 self.assertEqual(row["satiety"], 100)
@@ -296,11 +303,11 @@ class InventoryIntegrationTests(unittest.TestCase):
             inventory = self.receive(ws, "inventory")["inventory"]
             self.assertEqual(inventory["satiety"], 100)
             self.assertEqual(count(inventory["slots"], "bread"), 0)
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE user_inventories SET satiety = 10 WHERE user_id = %s", (self.user,))
             ws.send(json.dumps({"type": "eat", "item_id": "bread"}))
             self.assertEqual(self.receive(ws, "action_result")["status"], 409)
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 row = connection.execute("SELECT satiety FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
                 self.assertEqual(row["satiety"], 10)
 
@@ -310,10 +317,17 @@ class InventoryIntegrationTests(unittest.TestCase):
         ws, _ = self.open_player()
         ws.close()
         # Exercise the production persistence code in this disposable schema.
-        with patch.dict(os.environ, self.database.env):
-            consume_online_time({self.user: 30})
-            consume_online_time({self.user: 31})
-        with self.database.connection() as connection:
+        from database import world_schema
+        with self.database.connection(self.room) as conn:
+            schema = conn.execute('SELECT current_schema() AS schema').fetchone()['schema']
+        token = world_schema.set(schema)
+        try:
+            with patch.dict(os.environ, self.database.env):
+                consume_online_time({self.user: 30})
+                consume_online_time({self.user: 31})
+        finally:
+            world_schema.reset(token)
+        with self.database.connection(self.room) as connection:
             row = connection.execute("SELECT satiety, satiety_seconds FROM user_inventories WHERE user_id = %s", (self.user,)).fetchone()
             self.assertEqual(row["satiety"], 99)
             self.assertLess(row["satiety_seconds"], 3)
@@ -338,7 +352,7 @@ class InventoryIntegrationTests(unittest.TestCase):
         other, welcome = self.open_player(user="other-" + self.user)
         with other:
             self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 12)
-        request = Request(self.base + f"/api/admin/users/{self.user}", method="DELETE")
+        request = Request(self.base + f"/api/admin/users/{self.user}?room_id={self.room}", method="DELETE")
         with urlopen(request, timeout=3):
             pass
         ws, welcome = self.open_player()
@@ -347,13 +361,14 @@ class InventoryIntegrationTests(unittest.TestCase):
 
     def test_consumption_rejections_and_same_user_tabs_across_rooms(self):
         one, _ = self.open_player()
-        two, _ = self.open_player(room=self.room + "-other")
+        two, welcome = self.open_player(room=self.room + "-other")
+        self.assertEqual(count(welcome["inventory"]["slots"], "turnip_seed"), 12)
         with one, two:
             self.action(one, "seed", expected="action_result")
             self.action(one, "hoe")
             self.action(one, "seed")
             self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
-            self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+
             self.assertIn("已经播种", self.action(one, "seed", expected="action_result")["message"])
             self.assertIn("已经种下", self.action(one, "hoe", expected="action_result")["message"])
             self.assertIn("浇水", self.action(one, "harvest", expected="action_result")["message"])
@@ -361,7 +376,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             one.send(json.dumps({"type": "inventory", "action": "sort", "itemId": "turnip_seed", "quantity": 999}))
             one.send(json.dumps({"type": "inventory", "action": "sort"}))
             self.assertEqual(count(self.receive(one, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
-            self.assertEqual(count(self.receive(two, "inventory")["inventory"]["slots"], "turnip_seed"), 11)
+
 
     def test_seed_exhaustion_does_not_change_plot(self):
         ws, _ = self.open_player()
@@ -418,10 +433,10 @@ class InventoryIntegrationTests(unittest.TestCase):
         ws, welcome = self.open_player()
         with ws:
             legacy = [{"itemId": "wood", "quantity": 99} for _ in range(CAPACITY)]
-            with self.database.connection() as connection:
+            with self.database.connection(self.room) as connection:
                 connection.execute("UPDATE user_inventories SET body = %s, starter_tools_granted = FALSE WHERE user_id = %s", (json.dumps(legacy), self.user))
             def inventory():
-                with urlopen(self.base + f"/api/me/inventory?user_id={self.user}", timeout=3) as response:
+                with urlopen(self.base + f"/api/me/inventory?user_id={self.user}&room_id={self.room}", timeout=3) as response:
                     return json.load(response)
             pending = inventory()
             self.assertEqual(pending["slots"], legacy)
@@ -444,7 +459,7 @@ class InventoryIntegrationTests(unittest.TestCase):
             self.assertIn("不能", self.receive(ws, "action_result")["message"])
             self.replace_slots(welcome["inventory"]["slots"])
             self.assertTrue(self.action(ws, "hoe")["plot"]["tilled"])
-            with urlopen(self.base + f"/api/me/inventory?user_id={self.user}", timeout=3) as response:
+            with urlopen(self.base + f"/api/me/inventory?user_id={self.user}&room_id={self.room}", timeout=3) as response:
                 inventory = json.load(response)
             for item_id in STARTER_TOOLS:
                 self.assertEqual(count(inventory["slots"], item_id), 1)

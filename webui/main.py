@@ -18,12 +18,13 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from psycopg import sql
+from fastapi import APIRouter, Depends
+from psycopg.types.json import Jsonb
+import worlds
 from starlette.concurrency import run_in_threadpool
 
-from database import db_session, execute
-from positions import PositionWriter
-from nutrition import OnlineSatiety, life_state
+from database import db_session, execute, registry_session
+from nutrition import life_state
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, ITEMS, InventoryError, STORAGE_CAPACITY, change_item, change_items, inventory_state, storage_state, transfer_stack, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
@@ -53,11 +54,6 @@ WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
 MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] / 2
 rooms: dict[str, dict[str, Any]] = {}
 POSITION_SAVE_INTERVAL = 1.0
-position_writer = PositionWriter()
-position_task: asyncio.Task | None = None
-satiety_clock = OnlineSatiety()
-satiety_task: asyncio.Task | None = None
-map_plot_lock = asyncio.Lock()
 webui_dir = Path(__file__).parent
 frontend_dist = Path(os.environ.get("FRONTEND_DIST", webui_dir / "frontend" / "dist")).resolve()
 SKINS = json.loads((webui_dir / "frontend/src/assets/skins.json").read_text(encoding="utf-8"))
@@ -70,117 +66,201 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def initialize_database() -> None:
-    with db_session() as connection:
-        execute(connection, "SELECT pg_advisory_xact_lock(7261207)")
-        schema = os.environ.get("POSTGRES_SCHEMA", "public")
-        if schema != "public":
-            connection.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(schema)))
-        execute(connection, """CREATE TABLE IF NOT EXISTS users (
-            user_id TEXT PRIMARY KEY,
-            display_name TEXT NOT NULL,
-            skin_id TEXT NOT NULL DEFAULT 'farmer-0',
-            active BOOLEAN NOT NULL DEFAULT TRUE,
-            created_at TEXT NOT NULL,
-            last_seen TEXT NOT NULL
-        )""")
-        execute(connection, "ALTER TABLE users ADD COLUMN IF NOT EXISTS skin_id TEXT NOT NULL DEFAULT 'farmer-0'")
-        # Existing profiles, inventories and maps are retained; bootstrap only missing residents.
-        for resident in RESIDENTS:
-            execute(connection, "INSERT INTO users (user_id, display_name, skin_id, active, created_at, last_seen) VALUES (%s, %s, %s, TRUE, %s, %s) ON CONFLICT (user_id) DO NOTHING",
-                    (resident["user_id"], resident["display_name"], resident["skin_id"], utc_now(), utc_now()))
-        execute(connection, """CREATE TABLE IF NOT EXISTS user_inventories (
-            user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
-            body TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )""")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starter_tools_granted BOOLEAN NOT NULL DEFAULT FALSE")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety INTEGER NOT NULL DEFAULT 100")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starvation_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS dead BOOLEAN NOT NULL DEFAULT FALSE")
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS died_at TEXT")
-        # Retain the old per-user column for non-destructive upgrades, but all new
-        # storage reads and writes use the shared game_storage row below.
-        execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS storage_body TEXT NOT NULL DEFAULT '[]'")
-        execute(connection, """CREATE TABLE IF NOT EXISTS game_storage (
-            storage_id TEXT PRIMARY KEY,
-            body TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )""")
-        execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (storage_id) DO NOTHING",
-                ("main", json.dumps([None] * STORAGE_CAPACITY), utc_now()))
-        execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
-        execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
-            map_id TEXT PRIMARY KEY,
-            body TEXT NOT NULL,
-            revision INTEGER NOT NULL,
-            updated_at TEXT NOT NULL
-        )""")
-        execute(connection, """CREATE TABLE IF NOT EXISTS player_positions (
-            room_id TEXT NOT NULL,
-            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-            x DOUBLE PRECISION NOT NULL,
-            y DOUBLE PRECISION NOT NULL,
-            facing TEXT NOT NULL DEFAULT 'down',
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (room_id, user_id)
-        )""")
-        execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
-                ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
+def initialize_world(connection):
+    execute(connection, "CREATE TABLE IF NOT EXISTS game_plots (cell TEXT PRIMARY KEY, body JSONB NOT NULL)")
+    execute(connection, """CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        skin_id TEXT NOT NULL DEFAULT 'farmer-0',
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TEXT NOT NULL,
+        last_seen TEXT NOT NULL
+    )""")
+    execute(connection, "ALTER TABLE users ADD COLUMN IF NOT EXISTS skin_id TEXT NOT NULL DEFAULT 'farmer-0'")
+    # Existing profiles, inventories and maps are retained; bootstrap only missing residents.
+    for resident in RESIDENTS:
+        execute(connection, "INSERT INTO users (user_id, display_name, skin_id, active, created_at, last_seen) VALUES (%s, %s, %s, TRUE, %s, %s) ON CONFLICT (user_id) DO NOTHING",
+                (resident["user_id"], resident["display_name"], resident["skin_id"], utc_now(), utc_now()))
+    execute(connection, """CREATE TABLE IF NOT EXISTS user_inventories (
+        user_id TEXT PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starter_tools_granted BOOLEAN NOT NULL DEFAULT FALSE")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety INTEGER NOT NULL DEFAULT 100")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS satiety_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS starvation_seconds DOUBLE PRECISION NOT NULL DEFAULT 0")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS dead BOOLEAN NOT NULL DEFAULT FALSE")
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS died_at TEXT")
+    # Retain the old per-user column for non-destructive upgrades, but all new
+    # storage reads and writes use the shared game_storage row below.
+    execute(connection, "ALTER TABLE user_inventories ADD COLUMN IF NOT EXISTS storage_body TEXT NOT NULL DEFAULT '[]'")
+    execute(connection, """CREATE TABLE IF NOT EXISTS game_storage (
+        storage_id TEXT PRIMARY KEY,
+        body TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""")
+    execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) VALUES (%s, %s, %s) ON CONFLICT (storage_id) DO NOTHING",
+            ("main", json.dumps([None] * STORAGE_CAPACITY), utc_now()))
+    execute(connection, "CREATE TABLE IF NOT EXISTS game_migrations (name TEXT PRIMARY KEY)")
+    execute(connection, """CREATE TABLE IF NOT EXISTS game_maps (
+        map_id TEXT PRIMARY KEY,
+        body TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+    )""")
+    execute(connection, """CREATE TABLE IF NOT EXISTS player_positions (
+        room_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        x DOUBLE PRECISION NOT NULL,
+        y DOUBLE PRECISION NOT NULL,
+        facing TEXT NOT NULL DEFAULT 'down',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (room_id, user_id)
+    )""")
+    execute(connection, "INSERT INTO game_maps (map_id, body, revision, updated_at) VALUES (%s, %s, 0, %s) ON CONFLICT (map_id) DO NOTHING",
+            ("main", json.dumps(DEFAULT_MAP, ensure_ascii=False), utc_now()))
 
-        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("global-storage-v1",)).fetchone()
+    migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("global-storage-v1",)).fetchone()
+    if migration:
+        storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s FOR UPDATE", ("main",)).fetchone()
+        shared_storage = json.loads(storage_row["body"] or "[]")
+        shared_storage = (shared_storage + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
+        legacy_rows = execute(connection, "SELECT storage_body FROM user_inventories WHERE storage_body IS NOT NULL AND storage_body <> '[]' ORDER BY user_id").fetchall()
+        for legacy_row in legacy_rows:
+            legacy_slots = json.loads(legacy_row["storage_body"] or "[]")
+            for slot in legacy_slots:
+                if slot and slot.get("quantity", 0) > 0:
+                    shared_storage = change_item(shared_storage, slot["itemId"], slot["quantity"])
+        execute(connection, "UPDATE game_storage SET body = %s, updated_at = %s WHERE storage_id = %s",
+                (json.dumps(shared_storage), utc_now(), "main"))
+    migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("crate-storage-v1",)).fetchone()
+    if migration:
+        map_row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s", ("main",)).fetchone()
+        crates = [obj for obj in json.loads(map_row["body"]).get("objects", []) if obj.get("type") == "crate"]
+        if crates:
+            first_crate_id = crates[0]["id"]
+            execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) SELECT %s, body, %s FROM game_storage WHERE storage_id = %s ON CONFLICT (storage_id) DO NOTHING",
+                    (first_crate_id, utc_now(), "main"))
+    for name, upgrade in [
+        ("starter-thresher-v1", with_starter_thresher),
+        ("starter-stone-mill-v1", with_starter_stone_mill),
+        ("starter-bakery-v1", with_starter_bakery),
+    ]:
+        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", (name,)).fetchone()
         if migration:
-            storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s FOR UPDATE", ("main",)).fetchone()
-            shared_storage = json.loads(storage_row["body"] or "[]")
-            shared_storage = (shared_storage + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
-            legacy_rows = execute(connection, "SELECT storage_body FROM user_inventories WHERE storage_body IS NOT NULL AND storage_body <> '[]' ORDER BY user_id").fetchall()
-            for legacy_row in legacy_rows:
-                legacy_slots = json.loads(legacy_row["storage_body"] or "[]")
-                for slot in legacy_slots:
-                    if slot and slot.get("quantity", 0) > 0:
-                        shared_storage = change_item(shared_storage, slot["itemId"], slot["quantity"])
-            execute(connection, "UPDATE game_storage SET body = %s, updated_at = %s WHERE storage_id = %s",
-                    (json.dumps(shared_storage), utc_now(), "main"))
-        migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", ("crate-storage-v1",)).fetchone()
-        if migration:
-            map_row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s", ("main",)).fetchone()
-            crates = [obj for obj in json.loads(map_row["body"]).get("objects", []) if obj.get("type") == "crate"]
-            if crates:
-                first_crate_id = crates[0]["id"]
-                execute(connection, "INSERT INTO game_storage (storage_id, body, updated_at) SELECT %s, body, %s FROM game_storage WHERE storage_id = %s ON CONFLICT (storage_id) DO NOTHING",
-                        (first_crate_id, utc_now(), "main"))
-        for name, upgrade in [
-            ("starter-thresher-v1", with_starter_thresher),
-            ("starter-stone-mill-v1", with_starter_stone_mill),
-            ("starter-bakery-v1", with_starter_bakery),
-        ]:
-            migration = execute(connection, "INSERT INTO game_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name", (name,)).fetchone()
-            if migration:
-                row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
-                document = json.loads(row["body"])
-                upgraded = upgrade(document)
-                if upgraded != document:
-                    execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s", (json.dumps(upgraded, ensure_ascii=False), utc_now(), "main"))
+            row = execute(connection, "SELECT body FROM game_maps WHERE map_id = %s FOR UPDATE", ("main",)).fetchone()
+            document = json.loads(row["body"])
+            upgraded = upgrade(document)
+            if upgraded != document:
+                execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s", (json.dumps(upgraded, ensure_ascii=False), utc_now(), "main"))
+
+
+def initialize_database():
+    worlds.bootstrap(initialize_world)
 
 
 @app.on_event("startup")
-async def startup() -> None:
-    global position_task, satiety_task
+async def startup():
     await asyncio.to_thread(initialize_database)
-    position_task = asyncio.create_task(position_writer.run(POSITION_SAVE_INTERVAL))
-    satiety_task = asyncio.create_task(satiety_clock.run(sync_inventory))
 
 
 @app.on_event("shutdown")
-async def shutdown() -> None:
-    position_writer.stop.set()
-    satiety_clock.stop.set()
-    if satiety_task is not None:
-        await satiety_task
-    if position_task is not None:
-        await position_task
-    await position_writer.flush()
+async def shutdown():
+    for runtime in list(worlds.running.values()):
+        await stop_world(runtime)
+
+
+async def stop_world(runtime):
+    runtime.writer.stop.set()
+    runtime.clock.stop.set()
+    watchers = list(runtime.room["machine_watchers"].values())
+    for task in watchers:
+        task.cancel()
+    await asyncio.gather(*watchers, return_exceptions=True)
+    await asyncio.gather(*runtime.tasks)
+    with worlds.bind(runtime):
+        await runtime.writer.flush()
+        await runtime.clock.flush()
+    worlds.running.pop(runtime.room_id)
+    rooms.pop(runtime.room_id, None)
+
+
+async def start_world(room_id):
+    worlds.validate(room_id)
+    async with worlds.lock:
+        runtime = worlds.running.get(room_id)
+        if runtime is None:
+            schema, plots = await run_blocking(worlds.load, room_id)
+            room = get_room(room_id)
+            room["plots"] = plots
+            runtime = worlds.Runtime(room_id, schema, room)
+            worlds.running[room_id] = runtime
+            with worlds.bind(runtime):
+                runtime.tasks = [asyncio.create_task(runtime.writer.run(POSITION_SAVE_INTERVAL)),
+                                 asyncio.create_task(runtime.clock.run(sync_inventory))]
+        runtime.busy += 1
+        return runtime
+
+
+async def world_request(room_id: str):
+    runtime = await start_world(room_id)
+    try:
+        with worlds.bind(runtime):
+            yield
+    finally:
+        runtime.busy -= 1
+
+
+scoped = APIRouter(dependencies=[Depends(world_request)])
+
+
+@app.get("/api/admin/rooms")
+async def list_worlds():
+    records = await run_blocking(worlds.list_records)
+    for record in records:
+        room = rooms.get(record["room_id"], {})
+        record["online"] = len(set(room.get("player_sockets", {})) | room.get("api_players", set()))
+        record["observers"] = sum(map(len, room.get("observer_sockets", {}).values()))
+    return records
+
+
+class NewWorld(BaseModel):
+    room_id: str
+
+
+@app.post("/api/admin/rooms", status_code=201)
+async def create_world(body: NewWorld):
+    worlds.validate(body.room_id)
+    async with worlds.lock:
+        await run_blocking(worlds.create, body.room_id, initialize_world)
+    return {"room_id": body.room_id}
+
+
+@app.post("/api/admin/rooms/{room_id}/{action}")
+async def manage_world(room_id: str, action: Literal["enable", "disable", "reset", "delete"]):
+    worlds.validate(room_id)
+    async with worlds.lock:
+        runtime = worlds.running.get(room_id)
+        if runtime and action != "enable":
+            if action != "disable":
+                raise HTTPException(409, "请先停用房间")
+            runtime.room["closing"] = True
+            for socket in tuple(runtime.room["sockets"]):
+                try:
+                    await reject_socket(socket, "Room disabled")
+                except (RuntimeError, OSError, WebSocketDisconnect):
+                    pass
+            for _ in range(100):
+                if not runtime.busy:
+                    break
+                await asyncio.sleep(.05)
+            if runtime.busy:
+                runtime.room["closing"] = False
+                raise HTTPException(409, "连接正在退出，请重试")
+            await stop_world(runtime)
+        await run_blocking(worlds.manage, room_id, action, initialize_world)
+    return {"ok": True}
 
 
 def validate_user_id(user_id: str) -> str:
@@ -197,7 +277,7 @@ def ensure_user(user_id: str) -> dict[str, Any]:
         return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
-def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None, storage_id: str = "main") -> dict[str, Any]:
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None, storage_id: str = "main", plot_update=None) -> dict[str, Any]:
     with db_session() as connection:
         # Serialize ownership checks, grants and mutations across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
@@ -218,6 +298,9 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         if not preview and (not row["starter_tools_granted"] or item_id is not None or sort or changes is not None):
             execute(connection, "UPDATE user_inventories SET body = %s, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                     (json.dumps(slots), utc_now(), not pending, user_id))
+        if plot_update:
+            cell, plot = plot_update
+            execute(connection, "INSERT INTO game_plots VALUES (%s, %s) ON CONFLICT (cell) DO UPDATE SET body=EXCLUDED.body", (cell, Jsonb(plot)))
         storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s", (storage_id,)).fetchone()
         if storage_row is None:
             storage_slots = [None] * STORAGE_CAPACITY
@@ -295,23 +378,23 @@ def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
 
 async def sync_inventory(user_id: str, message: str | None = None, *, storage_id: str = "main") -> None:
     inventory = await run_blocking(user_inventory, user_id, storage_id=storage_id)
-    for room_id, room in tuple(rooms.items()):
-        player = room["players"].get(user_id)
-        dead = inventory["lifeState"] == "dead"
-        if player is not None and player.get("dead", False) != dead:
-            player["dead"] = dead
-            player["moving"] = False
-            if dead:
-                job = remove_machine_task(room, user_id)
-                if job:
-                    await broadcast(room_id, machine_job_event(room, job, "cancelled", "角色已死亡，机器已释放"))
-            await broadcast(room_id, public_state(room_id))
-        active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
-        for active_socket in active_sockets:
-            try:
-                await active_socket.send_json({"type": "inventory", "inventory": inventory, "storageId": storage_id, "message": message})
-            except (RuntimeError, WebSocketDisconnect, OSError):
-                pass
+    room_id, room = worlds.current.get().room_id, worlds.current.get().room
+    player = room["players"].get(user_id)
+    dead = inventory["lifeState"] == "dead"
+    if player is not None and player.get("dead", False) != dead:
+        player["dead"] = dead
+        player["moving"] = False
+        if dead:
+            job = remove_machine_task(room, user_id)
+            if job:
+                await broadcast(room_id, machine_job_event(room, job, "cancelled", "角色已死亡，机器已释放"))
+        await broadcast(room_id, public_state(room_id))
+    active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
+    for active_socket in active_sockets:
+        try:
+            await active_socket.send_json({"type": "inventory", "inventory": inventory, "storageId": storage_id, "message": message})
+        except (RuntimeError, WebSocketDisconnect, OSError):
+            pass
 
 
 def validate_skin(skin_id: str) -> str:
@@ -389,7 +472,7 @@ async def watch_machine_task(room_id: str, actor_id: str, job_id: str) -> None:
 def public_state(room_id: str) -> dict[str, Any]:
     room = get_room(room_id)
     occupied_machines = {job.machine_id: job.job_id for job in room["machine_tasks"].values()}
-    return {"type": "state", "players": room["players"], "plots": room["plots"],
+    return {"type": "state", "roomId": room_id, "players": room["players"], "plots": room["plots"],
             "occupiedMachines": occupied_machines, "machineTasks": machine_state(room),
             "serverTime": int(time.time() * 1000)}
 
@@ -409,19 +492,19 @@ async def disconnect_user(user_id: str, reason: str) -> None:
     changed_rooms = []
     released_jobs = []
     # Revoke every connection before yielding; persistence must not delay revocation.
-    for room_id, room in tuple(rooms.items()):
-        room["api_players"].discard(user_id)
-        job = remove_machine_task(room, user_id)
-        if job:
-            released_jobs.append((room_id, job))
-        removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
-        removed_sockets.update(removed)
-        room["sockets"].difference_update(removed)
-        player = room["players"].pop(user_id, None)
-        if player is not None:
-            if reason != "User deleted":
-                position_writer.queue(room_id, player)
-            changed_rooms.append(room_id)
+    room_id, room = worlds.current.get().room_id, worlds.current.get().room
+    room["api_players"].discard(user_id)
+    job = remove_machine_task(room, user_id)
+    if job:
+        released_jobs.append((room_id, job))
+    removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
+    removed_sockets.update(removed)
+    room["sockets"].difference_update(removed)
+    player = room["players"].pop(user_id, None)
+    if player is not None:
+        if reason != "User deleted":
+            worlds.current.get().writer.queue(room_id, player)
+        changed_rooms.append(room_id)
     for active_socket in removed_sockets:
         try:
             await active_socket.send_json({"type": "error", "message": reason})
@@ -441,14 +524,14 @@ async def disconnect_user(user_id: str, reason: str) -> None:
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    with db_session() as connection:
+    with registry_session() as connection:
         execute(connection, "SELECT 1")
     return {"status": "ok", "game": "little-acre", "database": "postgresql"}
 
 
-@app.get("/api/world")
-async def world() -> dict[str, Any]:
-    return {**WORLD, "roomId": "meadow"}
+@scoped.get("/api/world")
+async def world(room_id: str) -> dict[str, Any]:
+    return {**WORLD, "roomId": room_id}
 
 
 def load_map() -> dict[str, Any]:
@@ -468,7 +551,7 @@ async def validation_error(request: Request, error: RequestValidationError):
     return await request_validation_exception_handler(request, error)
 
 
-@app.get("/api/map")
+@scoped.get("/api/map")
 def read_map() -> dict[str, Any]:
     return load_map()
 
@@ -484,6 +567,7 @@ def save_map_record(document: dict[str, Any], expected_revision: int, now: str,
                            if key in changed and plot.get("seed")})
         if occupied:
             raise HTTPException(409, "这些地块仍有作物，请先收获再修改地形：" + "；".join(occupied[:8]))
+        execute(connection, "DELETE FROM game_plots WHERE cell = ANY(%s)", (list(changed),))
         result = execute(connection, "UPDATE game_maps SET body = %s, revision = revision + 1, updated_at = %s WHERE map_id = %s AND revision = %s",
                          (json.dumps(document, ensure_ascii=False), now, "main", expected_revision))
         if result.rowcount != 1:
@@ -491,27 +575,25 @@ def save_map_record(document: dict[str, Any], expected_revision: int, now: str,
     return changed, {"map": document, "revision": expected_revision + 1, "updatedAt": now}
 
 
-@app.put("/api/admin/map")
+@scoped.put("/api/admin/map")
 async def save_map(body: MapSave) -> dict[str, Any]:
     document = body.map.model_dump()
     now = utc_now()
-    async with map_plot_lock:
-        plots_snapshot = [(key, plot) for room in rooms.values() for key, plot in room["plots"].items()]
-        changed, saved = await run_blocking(save_map_record, document, body.expectedRevision, now, plots_snapshot)
-        # Keep plot actions serialized with the map update while changing terrain state.
-        for room in rooms.values():
-            for key in changed:
-                room["plots"].pop(key, None)
-    for room_id in tuple(rooms):
-        await broadcast(room_id, {"type": "map", **saved})
-        if changed:
-            await broadcast(room_id, public_state(room_id))
+    async with worlds.current.get().plot_lock:
+        runtime = worlds.current.get()
+        plots = runtime.room["plots"]
+        changed, saved = await run_blocking(save_map_record, document, body.expectedRevision, now, list(plots.items()))
+        for key in changed:
+            plots.pop(key, None)
+    await broadcast(runtime.room_id, {"type": "map", **saved})
+    if changed:
+        await broadcast(runtime.room_id, public_state(runtime.room_id))
     return saved
 
 
-@app.get("/api/admin/users")
+@scoped.get("/api/admin/users")
 def list_users() -> list[dict[str, Any]]:
-    online_ids = {user_id for room in rooms.values() for user_id, sockets in room["player_sockets"].items() if sockets}
+    online_ids = {user_id for user_id, sockets in worlds.current.get().room["player_sockets"].items() if sockets}
     with db_session() as connection:
         rows = execute(connection, """
             SELECT u.user_id, u.display_name, u.skin_id, u.active, u.created_at, u.last_seen,
@@ -530,7 +612,7 @@ def list_users() -> list[dict[str, Any]]:
     return result
 
 
-@app.post("/api/admin/users", status_code=201)
+@scoped.post("/api/admin/users", status_code=201)
 def create_user(body: UserCreate) -> dict[str, Any]:
     validate_user_id(body.user_id)
     validate_skin(body.skin_id)
@@ -558,7 +640,7 @@ def update_user_record(user_id: str, changes: dict[str, Any]):
         return execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone()
 
 
-@app.patch("/api/admin/users/{user_id}")
+@scoped.patch("/api/admin/users/{user_id}")
 async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
     validate_user_id(user_id)
     changes = body.model_dump(exclude_unset=True)
@@ -575,20 +657,20 @@ async def update_user(user_id: str, body: UserUpdate) -> dict[str, Any]:
     row = await run_blocking(update_user_record, user_id, changes)
     if changes.get("active") is False:
         await disconnect_user(user_id, "User disabled")
-    for room_id, room in tuple(rooms.items()):
-        changed = False
-        for player_id, player in tuple(room["players"].items()):
-            if player["userId"] != user_id:
-                continue
-            if "display_name" in changes:
-                player["name"] = changes["display_name"]
-                changed = True
-            if "skin_id" in changes:
-                player["skinId"] = changes["skin_id"]
-                changed = True
-        if changed:
-            await broadcast(room_id, public_state(room_id))
-    online = any(room["player_sockets"].get(user_id) for room in rooms.values())
+    room_id, room = worlds.current.get().room_id, worlds.current.get().room
+    changed = False
+    for player_id, player in tuple(room["players"].items()):
+        if player["userId"] != user_id:
+            continue
+        if "display_name" in changes:
+            player["name"] = changes["display_name"]
+            changed = True
+        if "skin_id" in changes:
+            player["skinId"] = changes["skin_id"]
+            changed = True
+    if changed:
+        await broadcast(room_id, public_state(room_id))
+    online = bool(room["player_sockets"].get(user_id))
     return {**dict(row), "active": bool(row["active"]), "online": online}
 
 
@@ -605,17 +687,17 @@ def revive_user_record(user_id: str):
         execute(connection, "UPDATE user_inventories SET dead = FALSE, died_at = NULL, satiety = 100, satiety_seconds = 0, starvation_seconds = 0, updated_at = %s WHERE user_id = %s", (utc_now(), user_id))
 
 
-@app.post("/api/admin/users/{user_id}/revive")
+@scoped.post("/api/admin/users/{user_id}/revive")
 async def revive_user(user_id: str):
     validate_user_id(user_id)
     # Drain elapsed time before resetting the life; old hunger must not spill into it.
-    for changed_user in await satiety_clock.flush():
+    for changed_user in await worlds.current.get().clock.flush():
         await sync_inventory(changed_user)
-    async with satiety_clock.lock:
+    async with worlds.current.get().clock.lock:
         await run_blocking(revive_user_record, user_id)
-        satiety_clock.pending.pop(user_id, None)
-        if user_id in satiety_clock.sampled:
-            satiety_clock.sampled[user_id] = satiety_clock.clock()
+        worlds.current.get().clock.pending.pop(user_id, None)
+        if user_id in worlds.current.get().clock.sampled:
+            worlds.current.get().clock.sampled[user_id] = worlds.current.get().clock.clock()
     await sync_inventory(user_id, "角色已复活，饱腹感已恢复")
     return {"inventory": await run_blocking(user_inventory, user_id)}
 
@@ -627,11 +709,11 @@ def delete_user_record(user_id: str) -> None:
             raise HTTPException(404, "User not found")
 
 
-@app.delete("/api/admin/users/{user_id}")
+@scoped.delete("/api/admin/users/{user_id}")
 async def delete_user(user_id: str) -> dict[str, bool]:
     validate_user_id(user_id)
-    position_writer.forget(user_id)
-    satiety_clock.forget(user_id)
+    worlds.current.get().writer.forget(user_id)
+    worlds.current.get().clock.forget(user_id)
     await run_blocking(delete_user_record, user_id)
     await disconnect_user(user_id, "User deleted")
     return {"ok": True}
@@ -698,28 +780,28 @@ async def list_skins() -> list[dict[str, Any]]:
     return [{"skinId": skin_id, **skin} for skin_id, skin in SKINS.items()]
 
 
-@app.get("/api/me")
+@scoped.get("/api/me")
 async def me(request: Request) -> dict[str, Any]:
     user = await request_user(request)
     inventory = await run_blocking(user_inventory, user["user_id"])
     return {**user, **{key: inventory[key] for key in ("lifeState", "satiety", "starvationSeconds", "starvationLimitSeconds", "diedAt")}}
 
 
-@app.patch("/api/me")
+@scoped.patch("/api/me")
 async def edit_me(request: Request, body: ProfileUpdate) -> dict[str, Any]:
     user = await request_user(request)
     return await update_user(user["user_id"], UserUpdate(**body.model_dump(exclude_unset=True)))
 
 
-@app.get("/api/me/inventory")
+@scoped.get("/api/me/inventory")
 async def my_inventory(request: Request) -> dict[str, Any]:
     user = await request_user(request)
     return await run_blocking(user_inventory, user["user_id"])
 
 
-@app.get("/api/rooms/{room_id}")
+@scoped.get("/api/rooms/{room_id}")
 async def room_state(room_id: str) -> dict[str, Any]:
-    validate_user_id(room_id)
+    worlds.validate(room_id)
     return public_state(room_id)
 
 
@@ -732,14 +814,14 @@ def stored_position(room_id: str, user_id: str) -> dict[str, Any] | None:
 
 async def flush_positions() -> None:
     try:
-        await position_writer.flush()
+        await worlds.current.get().writer.flush()
     except Exception:
         # PositionWriter retains failed snapshots for its periodic retry.
         LOG.exception("Final position save failed; queued for background retry")
 
 
 async def save_position(room_id: str, player: dict[str, Any]) -> None:
-    position_writer.queue(room_id, player)
+    worlds.current.get().writer.queue(room_id, player)
     await flush_positions()
 
 
@@ -863,8 +945,7 @@ async def apply_storage_action(room_id, player, message):
         await sync_inventory(player["userId"], storage_id=storage_id)
         raise HTTPException(409, str(error)) from error
     await sync_inventory(player["userId"], storage_id=storage_id)
-    for active_room in tuple(rooms):
-        await broadcast(active_room, {"type": "storage", "storageId": storage_id, "storage": inventory["storage"]})
+    await broadcast(room_id, {"type": "storage", "storageId": storage_id, "storage": inventory["storage"]})
     return {"storageId": near_box["id"], "inventory": inventory, "movedItems": inventory.get("movedItems", [])}
 
 async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, Any], source: str | None = None, *, read_only: bool = False) -> dict[str, Any]:
@@ -887,7 +968,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
             await broadcast(room_id, machine_job_event(
                 room, job, "cancelled",
                 f"已中断{machine_rules(job.machine_type)['name']}操作，材料没有消耗"))
-        position_writer.queue(room_id, player)
+        worlds.current.get().writer.queue(room_id, player)
         await broadcast(room_id, {"type": "player", "player": player, "sourceConnectionId": source})
         return {"player": player}
     job = room["machine_jobs"].get(player["userId"])
@@ -900,7 +981,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         item_id = message.get("item_id")
         if not isinstance(item_id, str):
             raise HTTPException(400, "Invalid food")
-        for changed_user in await satiety_clock.flush():
+        for changed_user in await worlds.current.get().clock.flush():
             await sync_inventory(changed_user)
         try:
             inventory = await run_blocking(eat_food, player["userId"], item_id)
@@ -915,7 +996,9 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         await sync_inventory(player["userId"])
         return {"inventory": inventory}
     if kind == "reset":
-        room["plots"].clear()
+        async with worlds.current.get().plot_lock:
+            await run_blocking(worlds.clear_plots)
+            room["plots"].clear()
         await broadcast(room_id, public_state(room_id))
         return {"plots": {}}
     if kind == "leave":
@@ -927,7 +1010,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
         return {"ok": True}
     if kind != "plot":
         raise HTTPException(400, "Unknown action")
-    async with map_plot_lock:
+    async with worlds.current.get().plot_lock:
         try:
             raw_x, raw_y = message.get("x", -1), message.get("y", -1)
             x, y = int(raw_x), int(raw_y)
@@ -955,7 +1038,7 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
                                       now_ms=int(time.time() * 1000), growth_ms=GROWTH_SECONDS * 1000,
                                       seed_id=held_id if action == "seed" else "turnip_seed")
                 # The plan has no side effects. Failed inventory checks leave the plot untouched.
-                inventory = await run_blocking(user_inventory, player["userId"], transition.item, transition.delta, required_item=held_id, plot_action=action)
+                inventory = await run_blocking(user_inventory, player["userId"], transition.item, transition.delta, required_item=held_id, plot_action=action, plot_update=(key, transition.plot))
                 if transition.item is None:
                     inventory = None
             except (PlotError, InventoryError) as error:
@@ -971,9 +1054,9 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
     return {}
 
 
-@app.post("/api/me/actions")
-async def my_action(request: Request, body: GameAction, room_id: str = "meadow") -> dict[str, Any]:
-    validate_user_id(room_id)
+@scoped.post("/api/me/actions")
+async def my_action(request: Request, body: GameAction, room_id: str) -> dict[str, Any]:
+    worlds.validate(room_id)
     user = await request_user(request)
     room = get_room(room_id)
     new_actor = user["user_id"] not in room["players"]
@@ -984,7 +1067,24 @@ async def my_action(request: Request, body: GameAction, room_id: str = "meadow")
     return await apply_action(room_id, player, body.model_dump(exclude_none=True))
 
 
+app.include_router(scoped)
+
+
 @app.websocket("/ws/{room_id}")
+async def enter_socket(socket: WebSocket, room_id: str):
+    try:
+        runtime = await start_world(room_id)
+    except HTTPException as error:
+        await socket.accept()
+        await reject_socket(socket, error.detail)
+        return
+    try:
+        with worlds.bind(runtime):
+            await room_socket(socket, room_id)
+    finally:
+        runtime.busy -= 1
+
+
 async def room_socket(socket: WebSocket, room_id: str) -> None:
     import uuid
     from pydantic import ValidationError
@@ -1030,17 +1130,20 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
     connection_id = uuid.uuid4().hex
     try:
         await socket.send_json({
-            "type": "welcome", "mode": "observer" if observer else "player",
+            "type": "welcome", "roomId": room_id, "mode": "observer" if observer else "player",
             "playerId": user_id, "userId": user_id,
             "connectionId": connection_id, "displayName": user["display_name"],
             "inventory": inventory, "world": WORLD, "player": player, **map_data,
         })
+        if room.get("closing"):
+            await reject_socket(socket, "Room disabled")
+            return
         if observer:
             room["observer_sockets"].setdefault(user_id, set()).add(socket)
         else:
             pending_players.discard(user_id)
             room["player_sockets"].setdefault(user_id, set()).add(socket)
-            satiety_clock.connect(user_id, connection_id)
+            worlds.current.get().clock.connect(user_id, connection_id)
         room["sockets"].add(socket)
         await broadcast(room_id, public_state(room_id))
         while True:
@@ -1072,7 +1175,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             if not observers:
                 room["observer_sockets"].pop(user_id, None)
         else:
-            satiety_clock.disconnect(user_id, connection_id)
+            worlds.current.get().clock.disconnect(user_id, connection_id)
             # Release control before awaiting persistence so a reconnect is not
             # rejected while the previous connection saves its final state.
             connections = room["player_sockets"].get(user_id, set())
@@ -1085,7 +1188,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
                 remove_machine_task(room, user_id)
                 await broadcast(room_id, machine_job_event(room, job, "cancelled", "玩家断开连接，机器已释放"))
             try:
-                for changed_user in await satiety_clock.flush():
+                for changed_user in await worlds.current.get().clock.flush():
                     await sync_inventory(changed_user)
             except Exception:
                 LOG.exception("Final satiety save failed; online time queued for retry")

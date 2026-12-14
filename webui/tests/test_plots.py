@@ -111,6 +111,10 @@ class PlotStateTests(unittest.TestCase):
 
 
 class PlotCommitTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import main
+        self.enterContext(main.worlds.bind(main.worlds.Runtime("test", "unused", {})))
+
     async def test_inventory_rejection_preserves_plot_and_sends_no_success(self):
         player = {"id": "test", "userId": "test"}
         for action, plot in (
@@ -143,4 +147,5 @@ class PlotCommitTests(unittest.IsolatedAsyncioTestCase):
                 for user in ("one", "two")
             ], return_exceptions=True)
             self.assertEqual(sum(isinstance(result, HTTPException) for result in results), 1)
-            inventory.assert_called_once_with("one", "turnip", 1, required_item="scythe", plot_action="harvest")
+            inventory.assert_called_once_with("one", "turnip", 1, required_item="scythe", plot_action="harvest",
+                                              plot_update=("2,3", {"x": 2, "y": 3, "tilled": True}))
