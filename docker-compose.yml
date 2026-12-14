@@ -40,7 +40,7 @@ services:
     environment:
       GAME_WS_URL: ws://webui_aaagora:8000
       NPC_ROOM: ${NPC_ROOM:-meadow}
-      NPC_COUNT: ${NPC_COUNT:-12}
+      NPC_COUNT: ${NPC_COUNT:-13}
       NPC_SPEED: ${NPC_SPEED:-40}
       NPC_TICK_HZ: ${NPC_TICK_HZ:-10}
       NPC_RANDOM_SEED: ${NPC_RANDOM_SEED:-0}

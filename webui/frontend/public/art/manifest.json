@@ -4,7 +4,7 @@
     32,
     48
   ],
-  "count": 454,
+  "count": 470,
   "frames": [
     "grass-0",
     "grass-1",
@@ -459,7 +459,23 @@
     "resident-48-canglin-up-0",
     "resident-48-canglin-up-1",
     "resident-48-canglin-up-2",
-    "resident-48-canglin-up-3"
+    "resident-48-canglin-up-3",
+    "resident-48-mainoha-down-0",
+    "resident-48-mainoha-down-1",
+    "resident-48-mainoha-down-2",
+    "resident-48-mainoha-down-3",
+    "resident-48-mainoha-left-0",
+    "resident-48-mainoha-left-1",
+    "resident-48-mainoha-left-2",
+    "resident-48-mainoha-left-3",
+    "resident-48-mainoha-right-0",
+    "resident-48-mainoha-right-1",
+    "resident-48-mainoha-right-2",
+    "resident-48-mainoha-right-3",
+    "resident-48-mainoha-up-0",
+    "resident-48-mainoha-up-1",
+    "resident-48-mainoha-up-2",
+    "resident-48-mainoha-up-3"
   ],
   "frameSizes": {
     "grass-0": [
@@ -2275,6 +2291,70 @@
       48
     ],
     "resident-48-canglin-up-3": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-down-0": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-down-1": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-down-2": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-down-3": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-left-0": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-left-1": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-left-2": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-left-3": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-right-0": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-right-1": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-right-2": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-right-3": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-up-0": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-up-1": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-up-2": [
+      32,
+      48
+    ],
+    "resident-48-mainoha-up-3": [
       32,
       48
     ]

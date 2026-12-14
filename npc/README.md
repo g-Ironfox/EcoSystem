@@ -54,7 +54,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
 | `NPC_ROOM` | `meadow` | 住民进入的房间；当前游戏前端使用 meadow |
-| `NPC_COUNT` | `12` | 启动名单前 N 位住民，范围 0–12 |
+| `NPC_COUNT` | `13` | 启动名单前 N 位住民，范围 0–13 |
 | `NPC_SPEED` | `40` | 速度，单位 px/s，范围大于 0 且不超过 200 |
 | `NPC_TICK_HZ` | `10` | 控制更新频率，范围 1–30 Hz |
 | `NPC_RANDOM_SEED` | `0` | 为每位住民派生独立的随机种子，方便复现行为选择 |

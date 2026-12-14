@@ -482,6 +482,18 @@ generate_characters(assets, PUBLIC)
 from characters_48 import generate_characters_48
 generate_characters_48(assets, PUBLIC)
 
+# Import Mainoha's approved native-resolution animation sheet.
+from characters import DIRECTIONS
+mainoha_sheet_path = Path(__file__).parent / 'sprites/mainoha-sheet.png'
+with Image.open(mainoha_sheet_path) as mainoha_sheet:
+    assert mainoha_sheet.mode == 'RGBA' and mainoha_sheet.size == (128, 192)
+    for row, direction in enumerate(DIRECTIONS):
+        for frame in range(4):
+            left, top = frame * 32, row * 48
+            assets[f'resident-48-mainoha-{direction}-{frame}'] = mainoha_sheet.crop(
+                (left, top, left + 32, top + 48)
+            )
+
 # Pack native frame dimensions with 1px extrusion: terrain 32x32, residents 32x48.
 # Shelf packing retains the existing positions until the first taller frame.
 ATLAS_SIZE=1024
@@ -544,6 +556,7 @@ with ZipFile(PUBLIC/'little-acre-32px.zip','w',compression=ZIP_DEFLATED) as z:
     for file in sorted((PUBLIC/'characters').rglob('*')):
         if file.is_file():z.write(file,'characters/'+file.relative_to(PUBLIC/'characters').as_posix())
     z.write(Path(__file__),'source/webui/art/generate_assets.py')
+    z.write(mainoha_sheet_path, 'source/webui/art/sprites/mainoha-sheet.png')
     z.write(Path(__file__).parent/'characters.py','source/webui/art/characters.py')
     z.write(Path(__file__).parent/'characters_details.py','source/webui/art/characters_details.py')
     z.write(Path(__file__).parent/'characters_48.py','source/webui/art/characters_48.py')

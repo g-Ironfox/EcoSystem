@@ -94,5 +94,11 @@
     "framePrefix": "resident-48-canglin",
     "labelOffsetY": -52,
     "fixedFacing": "down"
+  },
+  "resident-mainoha": {
+    "name": "麦乃",
+    "framePrefix": "resident-48-mainoha",
+    "labelOffsetY": -52,
+    "fixedFacing": null
   }
 }
