@@ -170,6 +170,12 @@ function connect() {
   socket = new WebSocket(`${protocol}//${location.host}/ws/${encodeURIComponent(roomId)}?${params}`);
   socket.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
+    if ((data.type === 'settings' || data.type === 'welcome') && data.settings) {
+      for (const [type, definition] of Object.entries(machineDefinitions)) {
+        const seconds = data.settings[`${type.replaceAll('-', '_')}_seconds`];
+        if (Number.isInteger(seconds) && seconds > 0) definition.durationMs = seconds * 1000;
+      }
+    }
     if (data.inventory) {
       hotbar.update(data.inventory);
       inventoryUI.update(data.inventory);

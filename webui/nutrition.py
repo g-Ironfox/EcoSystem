@@ -7,6 +7,7 @@ import time
 from collections import defaultdict
 
 from database import db_session
+from game_settings import read_overrides
 
 LOG = logging.getLogger(__name__)
 SECONDS_PER_POINT = 60
@@ -15,24 +16,27 @@ if STARVATION_DEATH_SECONDS < 1:
     raise ValueError("STARVATION_DEATH_SECONDS must be positive")
 
 
-def life_state(row):
+def life_state(row, limit=None):
     return {"lifeState": "dead" if row["dead"] else "alive",
             "starvationSeconds": row["starvation_seconds"],
-            "starvationLimitSeconds": STARVATION_DEATH_SECONDS,
+            "starvationLimitSeconds": STARVATION_DEATH_SECONDS if limit is None else limit,
             "diedAt": row["died_at"]}
 
 
-def advance_nutrition(row, seconds):
+def advance_nutrition(row, seconds, limit=None, seconds_per_point=SECONDS_PER_POINT):
     """Charge only the part of elapsed online time spent at zero satiety."""
     if row["dead"]:
         return dict(row)
+    if seconds_per_point is None:
+        return dict(row)
     elapsed = max(0, seconds)
-    until_empty = max(0, row["satiety"] * SECONDS_PER_POINT - row["satiety_seconds"])
-    points, remainder = divmod(row["satiety_seconds"] + elapsed, SECONDS_PER_POINT)
+    until_empty = max(0, row["satiety"] * seconds_per_point - row["satiety_seconds"])
+    points, remainder = divmod(row["satiety_seconds"] + elapsed, seconds_per_point)
     value = max(0, row["satiety"] - int(points))
-    starving = min(STARVATION_DEATH_SECONDS,
+    limit = STARVATION_DEATH_SECONDS if limit is None else limit
+    starving = min(limit,
                    (row["starvation_seconds"] if row["satiety"] == 0 else 0) + max(0, elapsed - until_empty)) if value == 0 else 0
-    dead = starving >= STARVATION_DEATH_SECONDS
+    dead = starving >= limit
     return {**row, "satiety": value, "satiety_seconds": remainder if value else 0,
             "starvation_seconds": starving, "dead": dead,
             "died_at": datetime.now(timezone.utc).isoformat(timespec="seconds") if dead else None}
@@ -41,6 +45,10 @@ def advance_nutrition(row, seconds):
 def consume_online_time(batch):
     changed = []
     with db_session() as connection:
+        overrides = read_overrides(connection)
+        limit = overrides.get("starvation_seconds")
+        rate = overrides.get("online_satiety_per_minute", 1)
+        seconds_per_point = 60 / rate if rate else None
         for user_id, seconds in sorted(batch.items()):
             row = connection.execute(
                 "SELECT satiety, satiety_seconds, starvation_seconds, dead, died_at FROM user_inventories WHERE user_id = %s FOR UPDATE", (user_id,)
@@ -50,7 +58,7 @@ def consume_online_time(batch):
                 continue
             if row["dead"]:
                 continue
-            state = advance_nutrition(row, seconds)
+            state = advance_nutrition(row, seconds, limit, seconds_per_point)
             connection.execute(
                 "UPDATE user_inventories SET satiety = %s, satiety_seconds = %s, starvation_seconds = %s, dead = %s, died_at = %s WHERE user_id = %s",
                 (state["satiety"], state["satiety_seconds"], state["starvation_seconds"], state["dead"], state["died_at"], user_id),

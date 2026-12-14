@@ -44,6 +44,7 @@ class MachineJob:
     duration_ms: int = DURATION_MS
     recipe: tuple = ()
     last_progress_broadcast: float = 0
+    satiety_cost: int = 0
 
 
 def machine_in_reach(document, player, machine_id):

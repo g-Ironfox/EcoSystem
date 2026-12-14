@@ -84,6 +84,40 @@ class UserIntegrationTests(unittest.TestCase):
     def current(self):
         return next(user for user in self.api()[1] if user["user_id"] == self.user_id)
 
+    def test_room_game_settings_validate_persist_and_apply(self):
+        path = '/api/admin/settings?room_id=test'
+        status, before = self.api(path=path)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.api(path='/api/admin/settings')[0], 422)
+        self.assertEqual(self.api('PUT', path, {**before, 'growth_seconds': 0})[0], 422)
+        self.assertEqual(self.api('PUT', path, {**before, 'growth_seconds': 2.5})[0], 422)
+        self.assertEqual(self.api('PUT', path, {**before, 'task_costs': {'hoe': -1}})[0], 422)
+        self.assertEqual(self.api('PUT', path, {**before, 'task_costs': {'walk': 1}})[0], 422)
+        updated = {**before, 'growth_seconds': 12, 'starvation_seconds': 120, 'thresher_seconds': 25,
+                   'online_satiety_per_minute': 2,
+                   'task_costs': {**before['task_costs'], 'hoe': 4, 'seed': 6, 'water': 7}}
+        try:
+            with self.socket() as ws:
+                self.assertEqual(self.receive_type(ws, 'welcome')['settings'], before)
+                self.assertEqual(self.api('PUT', path, updated), (200, updated))
+                self.assertEqual(self.receive_type(ws, 'settings')['settings'], updated)
+                self.assertEqual(self.api(path=path), (200, updated))
+                self.assertEqual(self.api(path='/api/admin/settings?room_id=meadow'), (200, before))
+                self.assertEqual(self.api_as('GET', '/api/me/inventory')[1]['starvationLimitSeconds'], 120)
+                for action in ('hoe', 'seed', 'water'):
+                    ws.send(json.dumps({'type': 'plot', 'action': action, 'x': 70, 'y': 46}))
+                    plot = self.receive_type(ws, 'plot')['plot']
+                ws.send(json.dumps({'type': 'plot', 'action': 'seed', 'x': 70, 'y': 46}))
+                self.assertEqual(self.receive_type(ws, 'action_result')['status'], 409)
+                self.assertEqual(self.api_as('GET', '/api/me/inventory')[1]['satiety'], 83)
+                self.assertAlmostEqual(plot['maturesAt'] / 1000 - time.time(), 12, delta=2)
+            self.assertEqual(self.api('POST', '/api/admin/rooms/test/disable')[0], 200)
+            self.assertEqual(self.api('POST', '/api/admin/rooms/test/enable')[0], 200)
+            self.assertEqual(self.api(path=path), (200, updated))
+        finally:
+            self.api('PUT', path, before)
+            self.api_as('POST', '/api/me/actions', {'type': 'reset'})
+
     def test_world_management_and_save_isolation(self):
         a = "a-" + self.user_id
         b = "b-" + self.user_id

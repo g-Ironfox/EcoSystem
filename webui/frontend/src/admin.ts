@@ -21,8 +21,16 @@ const statusLine = document.querySelector<HTMLElement>('#status-line')!;
 const form = document.querySelector<HTMLFormElement>('#create-form')!;
 
 type Room = { room_id: string; active: boolean; online: number; observers: number };
-const roomSelect = document.querySelector<HTMLSelectElement>('#room-select')!;
+const roomList = document.querySelector<HTMLUListElement>('#room-list')!;
+const roomCount = document.querySelector<HTMLElement>('#room-count')!;
+const roomTitle = document.querySelector<HTMLElement>('#room-title')!;
+const roomControls = document.querySelector<HTMLElement>('#room-controls')!;
 const roomUsers = document.querySelector<HTMLElement>('#room-users')!;
+const settingsSection = document.querySelector<HTMLElement>('#room-settings')!;
+const settingsForm = document.querySelector<HTMLFormElement>('#settings-form')!;
+const settingsStatus = document.querySelector<HTMLElement>('#settings-status')!;
+const settingsSave = settingsForm.querySelector<HTMLButtonElement>('button')!;
+const settingsInputs = [...settingsForm.querySelectorAll<HTMLInputElement>('input')];
 const editor = document.querySelector<HTMLAnchorElement>('#room-editor')!;
 const game = document.querySelector<HTMLAnchorElement>('#room-game')!;
 const summary = document.querySelector<HTMLElement>('#room-summary')!;
@@ -33,6 +41,7 @@ const removeRoom = document.querySelector<HTMLButtonElement>('#delete-room')!;
 let selected = new URLSearchParams(location.search).get('room_id') ?? '';
 let room: Room | undefined;
 let loadVersion = 0;
+let rooms: Room[] = [];
 const roomQuery = () => new URLSearchParams({ room_id: selected });
 
 function showStatus(message: string, error = false) {
@@ -163,32 +172,136 @@ function render(users: User[]) {
   }));
 }
 
-async function load() {
+function renderRooms() {
+  roomCount.textContent = String(rooms.length);
+  if (!rooms.length) {
+    roomList.innerHTML = '<li class="room-list-note">暂无房间</li>';
+    return;
+  }
+  roomList.replaceChildren(...rooms.map(candidate => {
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = `?${new URLSearchParams({ room_id: candidate.room_id })}`;
+    if (candidate.room_id === selected) link.setAttribute('aria-current', 'page');
+    const name = document.createElement('strong');
+    name.textContent = candidate.room_id;
+    const status = document.createElement('small');
+    const dot = document.createElement('i');
+    dot.className = candidate.active ? 'online-dot' : 'offline-dot';
+    status.append(dot, candidate.active ? `${candidate.online} 位在线` : '已停用');
+    link.append(name, status);
+    link.addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (selected === candidate.room_id) return;
+      selected = candidate.room_id;
+      history.pushState(null, '', link.href);
+      showStatus('');
+      form.reset();
+      void load(false);
+    });
+    item.append(link);
+    return item;
+  }));
+}
+
+async function load(refreshRooms = true) {
   const version = ++loadVersion;
   roomUsers.hidden = true;
+  settingsSection.hidden = true;
+  roomControls.hidden = true;
   for (const button of [toggle, reset, removeRoom]) button.disabled = true;
   try {
-    const rooms = await api<Room[]>('/api/admin/rooms');
-    if (version !== loadVersion) return;
+    if (refreshRooms) {
+      const records = await api<Room[]>('/api/admin/rooms');
+      if (version !== loadVersion) return;
+      rooms = records;
+    }
     room = rooms.find(candidate => candidate.room_id === selected) ?? rooms[0];
     selected = room?.room_id ?? '';
-    roomSelect.replaceChildren(...rooms.map(candidate => new Option(candidate.room_id, candidate.room_id)));
-    roomSelect.value = selected;
+    if (refreshRooms) renderRooms();
+    else roomList.querySelectorAll('a').forEach(link => {
+      if (new URL(link.href).searchParams.get('room_id') === selected) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
     history.replaceState(null, '', `/admin.html${selected ? `?${roomQuery()}` : ''}`);
+    roomTitle.textContent = room?.room_id ?? '暂无房间';
+    roomControls.hidden = !room;
     toggle.textContent = room?.active ? '停用' : '启用';
     toggle.disabled = !room;
     reset.disabled = removeRoom.disabled = !room || room.active;
-    summary.textContent = !room ? '暂无房间' : room.active ? `${room.online} 位在线 · ${room.observers} 个观察连接` : '已停用';
-    editor.hidden = !room?.active;
+    summary.textContent = !room ? '' : room.active ? `已启用 · ${room.online} 位在线 · ${room.observers} 个观察连接` : '已停用';
+    editor.hidden = game.hidden = !room?.active;
     editor.href = `/editor.html?${roomQuery()}`;
     game.href = room?.active ? `/?${roomQuery()}` : '/';
     if (!room?.active) return;
+    void loadSettings(version);
+    rows.innerHTML = '<tr><td colspan="5" class="empty">正在加载角色…</td></tr>';
+    count.textContent = '…';
+    roomUsers.hidden = false;
     const users = await api<User[]>('/api/admin/users');
-    if (version === loadVersion) { render(users); roomUsers.hidden = false; }
-  } catch (error) { if (version === loadVersion) showStatus((error as Error).message, true); }
+    if (version === loadVersion) render(users);
+  } catch (error) {
+    if (version !== loadVersion) return;
+    if (!room) {
+      roomTitle.textContent = '无法加载房间';
+      roomList.innerHTML = '<li class="room-list-note">房间列表加载失败</li>';
+    } else if (!roomUsers.hidden) {
+      rows.innerHTML = '<tr><td colspan="5" class="empty">无法加载角色列表</td></tr>';
+    }
+    showStatus((error as Error).message, true);
+  }
 }
 
-roomSelect.addEventListener('change', () => { selected = roomSelect.value; void load(); });
+async function loadSettings(version: number) {
+  settingsSection.hidden = false;
+  settingsSave.disabled = true;
+  for (const input of settingsInputs) { input.disabled = true; input.value = ''; }
+  settingsStatus.textContent = '正在读取参数…';
+  try {
+    const values = await api<Record<string, unknown> & { task_costs?: Record<string, number> }>(`/api/admin/settings?${roomQuery()}`);
+    if (version !== loadVersion) return;
+    for (const input of settingsInputs) {
+      input.value = String(input.hasAttribute('data-task-cost') ? values.task_costs?.[input.name] ?? 0 : values[input.name]);
+      input.disabled = false;
+    }
+    settingsSave.disabled = false;
+    settingsStatus.textContent = '';
+  } catch (error) {
+    if (version === loadVersion) settingsStatus.textContent = (error as Error).message;
+  }
+}
+
+settingsForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (settingsSave.disabled) return;
+  const version = loadVersion;
+  const entries = (task: boolean) => Object.fromEntries(settingsInputs
+    .filter(input => input.hasAttribute('data-task-cost') === task)
+    .map(input => [input.name, input.valueAsNumber]));
+  const body = JSON.stringify({ ...entries(false), task_costs: entries(true) });
+  settingsSave.disabled = true;
+  for (const input of settingsInputs) input.disabled = true;
+  settingsStatus.textContent = '正在保存…';
+  try {
+    await api(`/api/admin/settings?${roomQuery()}`, { method: 'PUT', body });
+    if (version === loadVersion) settingsStatus.textContent = '参数已保存';
+  } catch (error) {
+    if (version === loadVersion) settingsStatus.textContent = (error as Error).message;
+  } finally {
+    if (version === loadVersion) {
+      settingsSave.disabled = false;
+      for (const input of settingsInputs) input.disabled = false;
+    }
+  }
+});
+
+window.addEventListener('popstate', () => {
+  selected = new URLSearchParams(location.search).get('room_id') ?? '';
+  showStatus('');
+  form.reset();
+  void load(!rooms.length);
+});
 roomForm.addEventListener('submit', async event => {
   event.preventDefault();
   const room_id = String(new FormData(roomForm).get('room_id'));

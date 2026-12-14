@@ -10,7 +10,7 @@ import time
 from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -24,7 +24,8 @@ import worlds
 from starlette.concurrency import run_in_threadpool
 
 from database import db_session, execute, registry_session
-from nutrition import life_state
+from nutrition import STARVATION_DEATH_SECONDS, life_state
+from game_settings import GameSettings, Task, write_overrides
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
 from inventory import GROWTH_SECONDS, ITEMS, InventoryError, STORAGE_CAPACITY, change_item, change_items, inventory_state, storage_state, transfer_stack, sort_slots, starter_slots, grant_legacy_tools, require_plot_item
@@ -67,6 +68,7 @@ def utc_now() -> str:
 
 
 def initialize_world(connection):
+    execute(connection, "CREATE TABLE IF NOT EXISTS game_settings (singleton BOOLEAN PRIMARY KEY CHECK (singleton), body JSONB NOT NULL)")
     execute(connection, "CREATE TABLE IF NOT EXISTS game_plots (cell TEXT PRIMARY KEY, body JSONB NOT NULL)")
     execute(connection, """CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
@@ -191,10 +193,10 @@ async def start_world(room_id):
     async with worlds.lock:
         runtime = worlds.running.get(room_id)
         if runtime is None:
-            schema, plots = await run_blocking(worlds.load, room_id)
+            schema, plots, settings = await run_blocking(worlds.load, room_id)
             room = get_room(room_id)
             room["plots"] = plots
-            runtime = worlds.Runtime(room_id, schema, room)
+            runtime = worlds.Runtime(room_id, schema, room, settings=settings)
             worlds.running[room_id] = runtime
             with worlds.bind(runtime):
                 runtime.tasks = [asyncio.create_task(runtime.writer.run(POSITION_SAVE_INTERVAL)),
@@ -213,6 +215,32 @@ async def world_request(room_id: str):
 
 
 scoped = APIRouter(dependencies=[Depends(world_request)])
+
+
+def game_settings():
+    runtime = worlds.current.get(None)
+    defaults = {"growth_seconds": GROWTH_SECONDS, "starvation_seconds": STARVATION_DEATH_SECONDS,
+                "online_satiety_per_minute": 1,
+                **{f"{kind.replace('-', '_')}_seconds": RULES[kind]["durationMs"] // 1000 for kind in MACHINE_TYPES}}
+    overrides = runtime.settings if runtime else {}
+    return {**defaults, **overrides, "task_costs": {**dict.fromkeys(get_args(Task), 0), **overrides.get("task_costs", {})}}
+
+
+@scoped.get("/api/admin/settings")
+async def get_game_settings():
+    return game_settings()
+
+
+@scoped.put("/api/admin/settings")
+async def update_game_settings(body: GameSettings):
+    runtime = worlds.current.get()
+    async with runtime.settings_lock:
+        settings = body.model_dump()
+        settings["task_costs"] = {**game_settings()["task_costs"], **body.task_costs}
+        await run_blocking(write_overrides, settings)
+        runtime.settings = settings
+        await broadcast(runtime.room_id, {"type": "settings", "settings": settings})
+        return settings
 
 
 @app.get("/api/admin/rooms")
@@ -277,7 +305,7 @@ def ensure_user(user_id: str) -> dict[str, Any]:
         return dict(execute(connection, "SELECT user_id, display_name, skin_id, active, created_at, last_seen FROM users WHERE user_id = %s", (user_id,)).fetchone())
 
 
-def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None, storage_id: str = "main", plot_update=None) -> dict[str, Any]:
+def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, sort: bool = False, changes=None, preview: bool = False, required_item: str | None = None, plot_action: str | None = None, storage_id: str = "main", plot_update=None, satiety_cost: int = 0) -> dict[str, Any]:
     with db_session() as connection:
         # Serialize ownership checks, grants and mutations across tabs and server connections.
         execute(connection, "INSERT INTO user_inventories (user_id, body, updated_at, starter_tools_granted) VALUES (%s, %s, %s, TRUE) ON CONFLICT (user_id) DO NOTHING",
@@ -301,6 +329,9 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
         if plot_update:
             cell, plot = plot_update
             execute(connection, "INSERT INTO game_plots VALUES (%s, %s) ON CONFLICT (cell) DO UPDATE SET body=EXCLUDED.body", (cell, Jsonb(plot)))
+        if satiety_cost and not preview:
+            row["satiety"] = max(0, row["satiety"] - satiety_cost)
+            execute(connection, "UPDATE user_inventories SET satiety = %s WHERE user_id = %s", (row["satiety"], user_id))
         storage_row = execute(connection, "SELECT body FROM game_storage WHERE storage_id = %s", (storage_id,)).fetchone()
         if storage_row is None:
             storage_slots = [None] * STORAGE_CAPACITY
@@ -308,7 +339,7 @@ def user_inventory(user_id: str, item_id: str | None = None, delta: int = 0, *, 
             storage_slots = json.loads(storage_row["body"] or "[]")
     if len(storage_slots) != STORAGE_CAPACITY:
         storage_slots = (storage_slots + [None] * STORAGE_CAPACITY)[:STORAGE_CAPACITY]
-    return {**inventory_state(slots), "storage": storage_state(storage_slots), "pendingStarterItems": pending, "satiety": row["satiety"], **life_state(row)}
+    return {**inventory_state(slots), "storage": storage_state(storage_slots), "pendingStarterItems": pending, "satiety": row["satiety"], **life_state(row, game_settings()["starvation_seconds"])}
 
 
 def storage_transfer(user_id: str, action: str, item_id: str | None = None, slot_index=None, quantity=None, storage_id: str = "main") -> dict[str, Any]:
@@ -373,7 +404,7 @@ def eat_food(user_id: str, item_id: str) -> dict[str, Any]:
         satiety = min(100, row["satiety"] + food["satietyRestore"])
         execute(connection, "UPDATE user_inventories SET body = %s, satiety = %s, starvation_seconds = 0, updated_at = %s, starter_tools_granted = %s WHERE user_id = %s",
                 (json.dumps(slots), satiety, utc_now(), not pending, user_id))
-    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety, **life_state({**row, "starvation_seconds": 0})}
+    return {**inventory_state(slots), "pendingStarterItems": pending, "satiety": satiety, **life_state({**row, "starvation_seconds": 0}, game_settings()["starvation_seconds"])}
 
 
 async def sync_inventory(user_id: str, message: str | None = None, *, storage_id: str = "main") -> None:
@@ -607,7 +638,7 @@ def list_users() -> list[dict[str, Any]]:
         user = dict(row)
         user["active"] = bool(user["active"])
         user["online"] = user["user_id"] in online_ids
-        user.update(life_state(row))
+        user.update(life_state(row, game_settings()["starvation_seconds"]))
         result.append(user)
     return result
 
@@ -880,6 +911,11 @@ async def _apply_machine_action_locked(room_id, player, message, source):
                 raise HTTPException(409, "这台机器正被其他玩家使用")
             map_data = await run_blocking(load_map)
             candidate = start_job(map_data["map"], player, machine_id, job_id, source, now)
+            runtime = worlds.current.get(None)
+            override = runtime.settings.get(f"{candidate.machine_type.replace('-', '_')}_seconds") if runtime else None
+            if override is not None:
+                candidate.duration_ms = override * 1000
+            candidate.satiety_cost = game_settings()["task_costs"][candidate.machine_type]
             await run_blocking(user_inventory, user_id, changes=candidate.recipe, preview=True)
             candidate.last_progress_broadcast = now
             room["machine_jobs"][user_id] = candidate
@@ -894,7 +930,8 @@ async def _apply_machine_action_locked(room_id, player, message, source):
                 remove_machine_task(room, user_id)
                 event = machine_job_event(room, job, "cancelled")
             elif advance_job(job, (await run_blocking(load_map))["map"], player, now):
-                inventory = await run_blocking(user_inventory, user_id, changes=job.recipe)
+                cost = {"satiety_cost": job.satiety_cost} if job.satiety_cost else {}
+                inventory = await run_blocking(user_inventory, user_id, changes=job.recipe, **cost)
                 remove_machine_task(room, user_id)
                 definition = machine_rules(job.machine_type)
                 outputs = "、".join(f"{ITEMS[item]['name']} ×{amount}" for item, amount in definition["output"].items())
@@ -1035,11 +1072,13 @@ async def apply_action(room_id: str, player: dict[str, Any], message: dict[str, 
                 # Older clients may omit item_id; they still need the corresponding backpack item.
                 held_id = message.get("item_id") or ({"hoe": "hoe", "water": "water", "harvest": "scythe"}.get(action) if action != "seed" else message.get("seed_id") or "turnip_seed")
                 transition = interact(terrain, room["plots"].get(key, {"x": x, "y": y}), action,
-                                      now_ms=int(time.time() * 1000), growth_ms=GROWTH_SECONDS * 1000,
+                                      now_ms=int(time.time() * 1000), growth_ms=game_settings()["growth_seconds"] * 1000,
                                       seed_id=held_id if action == "seed" else "turnip_seed")
                 # The plan has no side effects. Failed inventory checks leave the plot untouched.
-                inventory = await run_blocking(user_inventory, player["userId"], transition.item, transition.delta, required_item=held_id, plot_action=action, plot_update=(key, transition.plot))
-                if transition.item is None:
+                satiety_cost = game_settings()["task_costs"][action]
+                cost = {"satiety_cost": satiety_cost} if satiety_cost else {}
+                inventory = await run_blocking(user_inventory, player["userId"], transition.item, transition.delta, required_item=held_id, plot_action=action, plot_update=(key, transition.plot), **cost)
+                if transition.item is None and not satiety_cost:
                     inventory = None
             except (PlotError, InventoryError) as error:
                 raise HTTPException(409, str(error)) from error
@@ -1133,7 +1172,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             "type": "welcome", "roomId": room_id, "mode": "observer" if observer else "player",
             "playerId": user_id, "userId": user_id,
             "connectionId": connection_id, "displayName": user["display_name"],
-            "inventory": inventory, "world": WORLD, "player": player, **map_data,
+            "inventory": inventory, "world": WORLD, "player": player, "settings": game_settings(), **map_data,
         })
         if room.get("closing"):
             await reject_socket(socket, "Room disabled")

@@ -72,6 +72,14 @@ class OnlineSatietyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StarvationRulesTests(unittest.TestCase):
+    def test_room_online_rate_controls_partial_consumption_and_zero_pauses_it(self):
+        row = {"satiety": 100, "satiety_seconds": 0, "starvation_seconds": 0,
+               "dead": False, "died_at": None}
+        twice = advance_nutrition(row, 30, seconds_per_point=30)
+        self.assertEqual((twice["satiety"], twice["satiety_seconds"]), (99, 0))
+        paused = advance_nutrition(row, 3600, seconds_per_point=None)
+        self.assertEqual(paused, row)
+
     def row(self, **changes):
         return {"satiety": 1, "satiety_seconds": 50, "starvation_seconds": 0, "dead": False, "died_at": None, **changes}
 

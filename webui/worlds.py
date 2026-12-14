@@ -13,6 +13,7 @@ from psycopg import sql
 from database import db_session, world_schema, registry_session
 from nutrition import OnlineSatiety
 from positions import PositionWriter
+from game_settings import read_overrides
 
 
 @dataclass
@@ -25,6 +26,8 @@ class Runtime:
     plot_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: list = field(default_factory=list)
     busy: int = 0
+    settings: dict = field(default_factory=dict)
+    settings_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 running: dict[str, Runtime] = {}
@@ -120,7 +123,7 @@ def load(room_id):
         if not row['active']:
             raise HTTPException(403, 'Room disabled')
         select_schema(conn, row['namespace'])
-        return row['namespace'], {p['cell']: p['body'] for p in conn.execute('SELECT * FROM game_plots')}
+        return row['namespace'], {p['cell']: p['body'] for p in conn.execute('SELECT * FROM game_plots')}, read_overrides(conn)
 
 
 def manage(room_id, action, initialize):
