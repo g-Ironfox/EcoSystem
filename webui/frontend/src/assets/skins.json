@@ -100,5 +100,17 @@
     "framePrefix": "resident-48-mainoha",
     "labelOffsetY": -52,
     "fixedFacing": null
+  },
+  "resident-sayo": {
+    "name": "小夜",
+    "framePrefix": "resident-48-sayo",
+    "labelOffsetY": -52,
+    "fixedFacing": null
+  },
+  "resident-wakaba": {
+    "name": "若叶",
+    "framePrefix": "resident-48-wakaba",
+    "labelOffsetY": -52,
+    "fixedFacing": null
   }
 }

@@ -63,5 +63,15 @@
     "user_id": "mainoha",
     "display_name": "麦乃",
     "skin_id": "resident-mainoha"
+  },
+  {
+    "user_id": "sayo",
+    "display_name": "小夜",
+    "skin_id": "resident-sayo"
+  },
+  {
+    "user_id": "wakaba",
+    "display_name": "若叶",
+    "skin_id": "resident-wakaba"
   }
 ]

@@ -19,7 +19,7 @@ RESIDENTS = (
     Resident("feixian", "绯弦"), Resident("lingsha", "铃砂"),
     Resident("yuejian", "月见"), Resident("feiyu", "绯羽"),
     Resident("youbai", "柚白"), Resident("canglin", "苍凛"),
-    Resident("mainoha", "麦乃"),
+    Resident("mainoha", "麦乃"), Resident("sayo", "小夜"), Resident("wakaba", "若叶"),
 )
 
 

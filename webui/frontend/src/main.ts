@@ -16,6 +16,7 @@ import satietyHungry from './assets/satiety-hungry.svg';
 import { Hotbar } from './hotbar';
 import { plotActionFor, machineInputError, itemQuantity } from './hotbar-model';
 import skins from './assets/skins.json';
+import { sayoYawn } from './sayo-idle';
 import { RemoteMotion } from './remote-motion';
 import { interactionError, mapWithPlots, plotAt, plotState, type Plot } from './plot-model';
 
@@ -627,15 +628,20 @@ class FarmScene extends Phaser.Scene {
     }
     this.updateMachine(control);
     this.updateStorage(control);
-    const walkFrame = (moving: boolean) => moving ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
-    this.playerBody.setTexture('farm', skinFrame(this.player.getData('skinId'), this.facing, walkFrame(!characterDead && (this.moving || this.externallyMoving))));
+    const actorFrame = (actor: Phaser.GameObjects.Container, skin: string, direction: string | undefined, moving: boolean, dead = false) => {
+      const idle = sayoYawn(actor, skin === 'resident-sayo' && direction === 'down' && !moving && !dead, this.tick);
+      if (idle !== undefined) return skinFrame(skin, 'yawn', idle);
+      const step = moving && !dead ? [0, 1, 0, 3][Math.floor(this.tick / 130) % 4] : 0;
+      return skinFrame(skin, direction, step);
+    };
+    this.playerBody.setTexture('farm', actorFrame(this.player, this.player.getData('skinId'), this.facing, this.moving || this.externallyMoving, characterDead));
     for (const [id, actor] of this.actors) {
       const data = players.get(id);
       if (!data) continue;
       const rendered = this.remoteMotions.get(id)?.sample(performance.now()) ?? data;
       actor.setPosition(rendered.x, rendered.y);
       const direction = ['down', 'up', 'left', 'right'].includes(rendered.facing ?? '') ? rendered.facing : 'down';
-      const texture = skinFrame(data.skinId, direction, walkFrame(!data.dead && Boolean(rendered.moving)));
+      const texture = actorFrame(actor, data.skinId, direction, Boolean(rendered.moving), data.dead);
       (actor.getByName('body') as Phaser.GameObjects.Image).setTexture('farm', texture);
       actor.setDepth(actor.y + 20);
     }

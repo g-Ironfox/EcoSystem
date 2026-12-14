@@ -4,7 +4,7 @@
     32,
     48
   ],
-  "count": 470,
+  "count": 516,
   "frames": [
     "grass-0",
     "grass-1",
@@ -475,7 +475,53 @@
     "resident-48-mainoha-up-0",
     "resident-48-mainoha-up-1",
     "resident-48-mainoha-up-2",
-    "resident-48-mainoha-up-3"
+    "resident-48-mainoha-up-3",
+    "resident-48-sayo-down-0",
+    "resident-48-sayo-down-1",
+    "resident-48-sayo-down-2",
+    "resident-48-sayo-down-3",
+    "resident-48-sayo-left-0",
+    "resident-48-sayo-left-1",
+    "resident-48-sayo-left-2",
+    "resident-48-sayo-left-3",
+    "resident-48-sayo-right-0",
+    "resident-48-sayo-right-1",
+    "resident-48-sayo-right-2",
+    "resident-48-sayo-right-3",
+    "resident-48-sayo-up-0",
+    "resident-48-sayo-up-1",
+    "resident-48-sayo-up-2",
+    "resident-48-sayo-up-3",
+    "resident-48-sayo-yawn-0",
+    "resident-48-sayo-yawn-1",
+    "resident-48-sayo-yawn-2",
+    "resident-48-sayo-yawn-3",
+    "resident-48-sayo-yawn-4",
+    "resident-48-sayo-yawn-5",
+    "resident-48-sayo-yawn-6",
+    "resident-48-sayo-yawn-7",
+    "resident-48-wakaba-down-0",
+    "resident-48-wakaba-down-1",
+    "resident-48-wakaba-down-2",
+    "resident-48-wakaba-down-3",
+    "resident-48-wakaba-left-0",
+    "resident-48-wakaba-left-1",
+    "resident-48-wakaba-left-2",
+    "resident-48-wakaba-left-3",
+    "resident-48-wakaba-right-0",
+    "resident-48-wakaba-right-1",
+    "resident-48-wakaba-right-2",
+    "resident-48-wakaba-right-3",
+    "resident-48-wakaba-up-0",
+    "resident-48-wakaba-up-1",
+    "resident-48-wakaba-up-2",
+    "resident-48-wakaba-up-3",
+    "resident-48-wakaba-idle-0",
+    "resident-48-wakaba-idle-1",
+    "resident-48-wakaba-idle-2",
+    "resident-48-wakaba-idle-3",
+    "resident-48-wakaba-idle-4",
+    "resident-48-wakaba-idle-5"
   ],
   "frameSizes": {
     "grass-0": [
@@ -2355,6 +2401,190 @@
       48
     ],
     "resident-48-mainoha-up-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-down-0": [
+      32,
+      48
+    ],
+    "resident-48-sayo-down-1": [
+      32,
+      48
+    ],
+    "resident-48-sayo-down-2": [
+      32,
+      48
+    ],
+    "resident-48-sayo-down-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-left-0": [
+      32,
+      48
+    ],
+    "resident-48-sayo-left-1": [
+      32,
+      48
+    ],
+    "resident-48-sayo-left-2": [
+      32,
+      48
+    ],
+    "resident-48-sayo-left-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-right-0": [
+      32,
+      48
+    ],
+    "resident-48-sayo-right-1": [
+      32,
+      48
+    ],
+    "resident-48-sayo-right-2": [
+      32,
+      48
+    ],
+    "resident-48-sayo-right-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-up-0": [
+      32,
+      48
+    ],
+    "resident-48-sayo-up-1": [
+      32,
+      48
+    ],
+    "resident-48-sayo-up-2": [
+      32,
+      48
+    ],
+    "resident-48-sayo-up-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-0": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-1": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-2": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-3": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-4": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-5": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-6": [
+      32,
+      48
+    ],
+    "resident-48-sayo-yawn-7": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-down-0": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-down-1": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-down-2": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-down-3": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-left-0": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-left-1": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-left-2": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-left-3": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-right-0": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-right-1": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-right-2": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-right-3": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-up-0": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-up-1": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-up-2": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-up-3": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-0": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-1": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-2": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-3": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-4": [
+      32,
+      48
+    ],
+    "resident-48-wakaba-idle-5": [
       32,
       48
     ]

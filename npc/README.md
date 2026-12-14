@@ -1,6 +1,6 @@
 # NPC 住民控制服务
 
-独立的 Python 进程通过 WebSocket 进入游戏。每位住民拥有一个 `NpcController` 控制线程、一条连接、独立的随机数发生器与行为状态。当前接入十二位住民；默认启动 12 个角色控制线程，也可通过 `NPC_COUNT` 调整数量。
+独立的 Python 进程通过 WebSocket 进入游戏。每位住民拥有一个 `NpcController` 控制线程、一条连接、独立的随机数发生器与行为状态。当前接入十五位住民；默认启动 15 个角色控制线程，也可通过 `NPC_COUNT` 调整数量。
 
 ## 容器与通信
 
@@ -54,12 +54,12 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
 | `NPC_ROOM` | `meadow` | 住民进入的房间；当前游戏前端使用 meadow |
-| `NPC_COUNT` | `13` | 启动名单前 N 位住民，范围 0–13 |
+| `NPC_COUNT` | `15` | 启动名单前 N 位住民，范围 0–15 |
 | `NPC_SPEED` | `40` | 速度，单位 px/s，范围大于 0 且不超过 200 |
 | `NPC_TICK_HZ` | `10` | 控制更新频率，范围 1–30 Hz |
 | `NPC_RANDOM_SEED` | `0` | 为每位住民派生独立的随机种子，方便复现行为选择 |
 
-`behavior.py` 的 `RESIDENTS` 登记十二位控制对象；后端 `webui/residents.json` 仅用于首次创建普通用户资料和默认皮肤。已存在的用户资料以 PostgreSQL 为准。角色绘制源、动画帧与图鉴现已恢复到活动素材目录，历史副本保留在 `archive/npc-art/2026-12-05-legacy/`。
+`behavior.py` 的 `RESIDENTS` 登记十五位控制对象；后端 `webui/residents.json` 仅用于首次创建普通用户资料和默认皮肤。已存在的用户资料以 PostgreSQL 为准。角色绘制源、动画帧与图鉴现已恢复到活动素材目录，历史副本保留在 `archive/npc-art/2026-12-05-legacy/`。
 
 脱离 Docker 调试时，在项目根目录运行 `python -m npc`。可通过 `GAME_WS_URL` 指定 WebSocket 服务 origin；本机调试默认 `ws://127.0.0.1:8000`，Compose 固定为 `ws://webui_aaagora:8000`。
 

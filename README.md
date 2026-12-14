@@ -241,14 +241,14 @@ Development mode enables:
 
 ```dotenv
 NPC_ROOM=meadow
-NPC_COUNT=12
+NPC_COUNT=15
 NPC_SPEED=40
 NPC_TICK_HZ=10
 NPC_RANDOM_SEED=0
 ```
 
 - \NPC_ROOM\: Room NPCs join
-- \NPC_COUNT\: Number of NPCs (0-12)
+- \NPC_COUNT\: Number of NPCs (0-15)
 - \NPC_SPEED\: Movement speed in px/s
 - \NPC_TICK_HZ\: Decision loop frequency (1-30)
 - \NPC_RANDOM_SEED\: Seed for NPC random behavior

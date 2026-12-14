@@ -6,6 +6,8 @@ import ts from 'typescript';
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
 const motionJs = compile(await readFile(new URL('../src/remote-motion.ts', import.meta.url), 'utf8'));
 const { RemoteMotion } = await import('data:text/javascript;base64,' + Buffer.from(motionJs).toString('base64'));
+const idleJs = compile(await readFile(new URL('../src/sayo-idle.ts', import.meta.url), 'utf8'));
+const { sayoYawn } = await import('data:text/javascript;base64,' + Buffer.from(idleJs).toString('base64'));
 const plotRules = await readFile(new URL('../src/assets/plot-rules.json', import.meta.url), 'utf8');
 const plotSource = (await readFile(new URL('../src/plot-model.ts', import.meta.url), 'utf8'))
   .replace("import rules from './assets/plot-rules.json';", `const rules = ${plotRules};`);
@@ -51,8 +53,8 @@ function client(mode = 'observer') {
   const phaser = { Scene: class {}, Game: class {}, AUTO: 0,
     Scale: { RESIZE: 0, CENTER_BOTH: 0 }, Math: { Clamp: (n, min, max) => Math.min(max, Math.max(min, n)) } };
   const window = { addEventListener() {}, clearTimeout() {}, setTimeout() {} };
-  const app = new Function('Phaser', 'InventoryUI', 'StorageUI', 'skins', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
-    "const satietyFull='full', satietyOkay='okay', satietyLow='low', satietyHungry='hungry';\n" + mainJs + '\nreturn { FarmScene, send, hotbar, storageUI, setMap: map => currentMap = map };')(phaser, Inventory, Storage, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, RemoteMotion,
+  const app = new Function('Phaser', 'InventoryUI', 'StorageUI', 'skins', 'sayoYawn', 'RemoteMotion', 'DEFAULT_MAP', 'location', 'document', 'window', 'WebSocket', 'history', 'interactionError', 'nearestMachine', 'machineAtPoint', 'Hotbar', 'plotActionFor', 'machineInputError', 'itemQuantity', 'isMachineType', 'machineDefinitions',
+    "const satietyFull='full', satietyOkay='okay', satietyLow='low', satietyHungry='hungry';\n" + mainJs + '\nreturn { FarmScene, send, hotbar, storageUI, setMap: map => currentMap = map };')(phaser, Inventory, Storage, { 'farmer-0': { framePrefix: 'farmer', labelOffsetY: -32 } }, sayoYawn, RemoteMotion,
     { terrain: [] }, location, document, window, Socket, {}, plotModel.interactionError, machineModel.nearestMachine, machineModel.machineAtPoint, Hotbar, handModel.plotActionFor, handModel.machineInputError, handModel.itemQuantity, machineModel.isMachineType, machineModel.machineDefinitions);
   const scene = new app.FarmScene();
   const visual = { setTexture() {}, setPosition() {}, setFillStyle() {}, setY() { return this; }, setText() { return this; } };

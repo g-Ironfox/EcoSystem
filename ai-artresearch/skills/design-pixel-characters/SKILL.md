@@ -1,6 +1,6 @@
 ---
 name: design-pixel-characters
-description: Design, name, draw, and revise ACGN-inspired NPCs and farm residents. Use for short character profiles, native 32×48 pixel sprites, hair and facial details, cast lineups, silhouette and visual balance revisions, and four-direction walk cycles.
+description: Design, name, draw, and revise ACGN-inspired NPCs and farm residents. Use for short character profiles, native 32×48 pixel sprites, hair and facial details, cast lineups, silhouette and visual balance revisions, four-direction walk cycles, and idle gestures.
 ---
 
 # 设计与绘制像素角色
@@ -34,16 +34,16 @@ description: Design, name, draw, and revise ACGN-inspired NPCs and farm resident
 第一次上手、需要拆解现有稿或遇到色块读不清时，从[32×48 绘制教程](references/drawing-32x48.md)开始。教程有坐标骨架、实际配色拆解、分部位步骤和雾羽的可运行分层示例。
 
 - 默认用透明底 32×48 RGBA。从两三个同组正面 PNG 提取透明像素包围盒和脚底基线，再看头、肩、腰各落在哪几行。以河湾农场为例，现有正面稿最上方像素在 y=2–4，最下方共同落在 y=46（坐标从 0 起算，Pillow 包围盒的下界为 47）。单独比较身体宽度，道具、帽檐和尾饰会影响整张图的包围盒。先画实心剪影与大色块，再处理脸、手和道具。直接在原生网格上绘制，预览用最近邻放大。
-- **在 32×48 的画布里，一个像素就足以改变角色特征。** 精修时先选一处最影响辨识的边缘、空隙或明暗交界，试改一格，回到 1× 比较。移动遮挡物时补回底下的形体。画脸、扎发或调整表情时读[若叶的单像素练习与头发遮挡](references/hair-and-face.md)。
+- **在 32×48 的画布里，一个像素就足以改变角色特征。** 精修时先选一处最影响辨识的边缘、空隙或明暗交界，试着添一格或减一格，回到 1× 看整体。这个细节让你更能感受到她此刻的神态或动作了吗？可对照[小夜的阴影与腰线](references/drawing-32x48.md#小夜的阴影与腰线)。移动遮挡物时补回底下的形体。画脸、扎发或调整表情时读[若叶的单像素练习与头发遮挡](references/hair-and-face.md)。
 - 道具轮廓和人物姿势一起画。首看读不出物件时，优先调整方向、连接位置或形状，再考虑细节。麦乃的主题靠帽檐外独立可读的麦穗，木棠的风筝尾线从底尖接出，单色向右飘。
 - 描边按边的用途区分。以木棠的改稿为例，袖子外缘和袖口内缘保留深线，只用衣色填平袖子接到衣身的那段。裙摆和口袋各按用户确认的造型处理，单块米白口袋靠填色和形状辨认。鞋底基线、鞋型和高光方向分别检查。
 
 - 服装先定遮挡顺序，画到袖口、腰带或挎包时看[奈绪分层复画](references/clothing.md)。用衣长、穿法和轮廓区别新角色，避免沿用同一件衣服只换颜色。
 - 起稿和改比例时读[樱音、琴里与奈绪的比例对照](references/visual-balance.md)。鞋底对齐，剪影看宽窄，彩图看下巴、腰线和裤脚。显宽时先保持这些高度，局部调整后回到 1× 检查。
 
-## 四向动作与局部改帧
+## 四向行走、待机与局部改帧
 
-涉及转向、走路、持物换边或帧表时，先读[四向绘制与验收](references/walk.md)。先出四张站姿并排核对，再扩成动作。用户确认的版本优先于通用模板。
+画四向行走时可先并排看四张站姿。只画待机时，从一个动作或表情试起就好。眼神和动作节奏可参考[小夜的打哈欠与侧视](references/walk.md#小夜的眼神与待机节奏)。用户确认的版本优先于通用模板。
 
 - 区分**角色自身左右**与**画面左右**。先写明哪只手拿什么、配件固定在哪侧，以及哪些方向真的转身。背面重画遮挡；别把持物手固定在屏幕一侧，也别直接镜像全身。
 - 河湾农场的麦乃式左右只动双眼，脸、身体和道具都朝前。走路时鞋不向两侧分，裤脚始终盖住腿。其他项目先核对风格和帧序。
