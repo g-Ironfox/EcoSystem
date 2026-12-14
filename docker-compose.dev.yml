@@ -31,6 +31,14 @@ services:
     volumes:
       - ./npc:/app/npc:ro
 
+  npc-manager:
+    volumes:
+      - ./npc-manager/main.py:/app/main.py:ro
+      - ./npc-manager/static:/app/static:ro
+      - ./webui/frontend/src/assets/tiles:/app/static/portraits:ro
+      - ./npc:/app/npc:ro
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
   game-client:
     profiles: [frontend-dev]
     image: node:22-alpine

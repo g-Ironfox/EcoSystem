@@ -1,6 +1,14 @@
 # NPC 住民控制服务
 
-独立的 Python 进程通过 WebSocket 进入游戏。每位住民拥有一个 `NpcController` 控制线程、一条连接、独立的随机数发生器与行为状态。当前接入十五位住民；默认启动 15 个角色控制线程，也可通过 `NPC_COUNT` 调整数量。
+Compose 下，`python -m npc` 启动一个异步 Supervisor，每位启用的住民独占一个子进程，在其中运行原有 `NpcController` 线程及 WebSocket。未设置 `REDIS_HOST` 的单机调试仍使用原多线程入口。
+
+## 管理住民
+
+在项目根目录运行 `docker compose up -d --build npc npc-manager`，访问 `http://127.0.0.1:8078/`。管理页面无登录，仅绑定本机。先在游戏管理后台创建并启用房间。可按住民修改开关、房间、速度、频率及种子；保存会重启该角色，断开旧连接，不迁移房间数据。种子影响重连抖动，不改变确定性的种麦策略。
+
+- `GET /api/npcs` 返回配置、版本号和实际状态；`GET /api/rooms` 返回可用房间。`PUT /api/npcs/{id}?version=当前版本号` 提交完整 `config`，版本冲突返回 409。
+- FastAPI 用 Redis 事务更新 `npc:config:{id}` 并向 `npc:commands` 推送唤醒通知。保存成功只表示配置已写入；实际状态由子进程每秒写入 `npc:status:{id}`，5 秒过期。
+- 父进程异步 `BLPOP`，超时 1 秒后也核对配置、补启退出的子进程。通知丢失不会丢配置。每套 Redis 只运行一个 Supervisor；保留 Redis 的 AOF 数据卷。
 
 ## 容器与通信
 
@@ -16,7 +24,7 @@ npc_aaagora ── net_bridge ── ws://webui_aaagora:8000/ws/meadow?user_id=x
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-浏览器打开 `http://localhost:5173/?room_id=meadow&user_id=farmer-001`。要使用其他房间，请先在后台创建该房间并设置 `NPC_ROOM`。正式部署使用 `docker compose up -d --build`，默认访问 `http://localhost:8077/`。
+浏览器打开 `http://localhost:5173/?room_id=meadow&user_id=farmer-001`。要使用其他房间，请先在后台创建该房间，再在住民管理页选择房间。正式部署使用 `docker compose up -d --build`，默认访问 `http://localhost:8077/`。
 
 只重建、更新 NPC 服务：
 
@@ -49,7 +57,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 
 ## 配置
 
-在根目录 `.env` 中设置，修改后重新运行对应的 `compose up -d npc`：
+在根目录 `.env` 中设置初始值。仅当 Redis 中没有对应住民配置时生效：
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -71,7 +79,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --n
 
 同一身份在同一房间只允许一个控制 WebSocket 连接；追加 `&mode=observer` 可建立任意数量的只读观察连接，观察者可读取房间动态与目标背包，并在角色离线时读取其上次房间位置。观察连接发来的动作会被拒绝（`action_result`，状态码 403）。重复控制连接收到 `User already connected` 错误并以关闭码 `1008` 拒绝，原连接断开后即可重连。NPC 还可以使用 HTTP：`X-User-Id` 选择身份，`GET /api/me`、`GET /api/me/inventory`、`PATCH /api/me`、`POST /api/me/actions?room_id=meadow`；动作结构和 WebSocket 相同。完整例子见根目录 README。
 
-该原型沿用现有无鉴权连接，用户 ID 用于选择身份，不是访问凭据。所有持久化数据统一存入 PostgreSQL；房间、位置和农田仍由单个游戏后端进程维护。
+该原型沿用现有无鉴权连接，用户 ID 用于选择身份，不是访问凭据。游戏持久化数据存入 PostgreSQL，NPC 控制配置存入 Redis；房间、位置和农田仍由单个游戏后端进程维护。
 
 ## 运维与验证
 
@@ -80,7 +88,7 @@ docker compose logs -f npc
 docker compose exec npc python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:9000/health').read().decode())"
 ```
 
-健康接口仅监听容器内 9000 端口，没有宿主机端口映射。它报告每位住民的线程、连接次数、行为阶段、位置和最近错误；全部期望线程存活且连接成功时返回 200，否则返回 503。默认应报告 12 个期望线程与连接；Compose 用它检查容器健康。
+健康接口仅监听容器内 9000 端口，没有宿主机端口映射。它报告每位住民的线程、连接次数、行为阶段、位置和最近错误；全部期望线程存活且连接成功时返回 200，否则返回 503。默认应报告 15 个期望进程与连接；Compose 用它检查容器健康。
 
 在项目根目录安装依赖并运行测试：
 

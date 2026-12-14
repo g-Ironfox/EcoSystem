@@ -12,7 +12,7 @@ Players join the farm through a browser. NPCs run as separate Python processes. 
 
 ## Isolated Worlds
 
-A room is an independent game world. Open `/admin.html` to create a room, then join at `/?room_id=meadow&user_id=farmer-001` (or enter the room ID on `/`). WebSockets use `/ws/{room_id}?user_id=...`; gameplay, map, and character HTTP endpoints require the `room_id` query parameter, except `/api/rooms/{room_id}` which takes it in the path. Set `NPC_ROOM` to an existing room before starting its NPC service.
+A room is an independent game world. Open `/admin.html` to create a room, then join at `/?room_id=meadow&user_id=farmer-001` (or enter the room ID on `/`). WebSockets use `/ws/{room_id}?user_id=...`; gameplay, map, and character HTTP endpoints require the `room_id` query parameter, except `/api/rooms/{room_id}` which takes it in the path. Set `NPC_ROOM` to an existing room before first startup or select a room in NPC Manager.
 
 Each room has its own PostgreSQL schema for characters, inventory and nutrition, chests, positions, map revisions and plots. Online players and current machine jobs are room-local and transient. Static artwork and game rules are shared. Run a single WebUI worker; live game state is not synchronized between processes.
 
@@ -161,7 +161,7 @@ Admin panel has no authentication.
 
 ## Stack
 
-**Backend**: FastAPI + WebSocket + PostgreSQL + Redis (configured but not yet used in current business logic)
+**Backend**: FastAPI + WebSocket + PostgreSQL + Redis (NPC control)
 
 **Frontend**: Phaser 3 + Vite + TypeScript
 
@@ -219,6 +219,7 @@ URLs:
 Game:         http://localhost:8077/
 Map Editor:   http://localhost:8077/editor.html
 Admin Panel:  http://localhost:8077/admin.html
+NPC Manager:  http://127.0.0.1:8078/
 Health Check: http://localhost:8077/api/health
 ```
 
@@ -243,7 +244,9 @@ Development mode enables:
 
 ## NPC Configuration
 
-\.env.example\ provides NPC settings:
+Open `http://127.0.0.1:8078/` to edit individual NPCs. The unauthenticated manager binds to loopback only (`NPC_MANAGER_PORT`). Saving restarts just that resident. Create and enable destination rooms in the game admin panel first.
+
+`.env.example` provides initial defaults only. Existing Redis settings survive container restarts. See [NPC operations](npc/README.md).
 
 ```dotenv
 NPC_ROOM=meadow
@@ -259,7 +262,7 @@ NPC_RANDOM_SEED=0
 - \NPC_TICK_HZ\: Decision loop frequency (1-30)
 - \NPC_RANDOM_SEED\: Seed for NPC random behavior
 
-NPC service health endpoint:
+NPC service health endpoint (inside the NPC container):
 
 ```
 http://localhost:9000/health
@@ -323,7 +326,7 @@ Lifecycle and integration tests require PostgreSQL and start real FastAPI servic
 
 ## Scope
 
-The system supports multiplayer farming with autonomous NPCs through a unified WebSocket API. NPCs use deterministic Python strategies (WheatFarmer); the decision module is pluggable. Movement stays within world bounds without obstacle pathfinding. Tile state and machine tasks are in room memory. Redis is configured but not used in current business logic. Admin panel has no authentication.
+The system supports multiplayer farming with autonomous NPCs through a unified WebSocket API. NPCs use deterministic Python strategies (WheatFarmer); the decision module is pluggable. Movement stays within world bounds without obstacle pathfinding. Tile state and machine tasks are in room memory. Redis stores NPC settings and transient process status. Admin panel has no authentication.
 
 ## References
 

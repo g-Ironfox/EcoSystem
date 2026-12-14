@@ -33,11 +33,15 @@ services:
     container_name: npc_aaagora
     restart: unless-stopped
     init: true
-    stop_grace_period: 15s
+    stop_grace_period: 25s
     depends_on:
+      redis:
+        condition: service_healthy
       webui:
         condition: service_healthy
     environment:
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
       GAME_WS_URL: ws://webui_aaagora:8000
       NPC_ROOM: ${NPC_ROOM:-meadow}
       NPC_COUNT: ${NPC_COUNT:-15}
@@ -51,6 +55,31 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    networks:
+      - net_bridge
+
+  npc-manager:
+    build:
+      context: ./npc-manager
+      additional_contexts:
+        npc_source: ./npc
+        portraits: ./webui/frontend/src/assets/tiles
+    container_name: npc-manager_aaagora
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      GAME_HTTP_URL: http://webui_aaagora:8000
+    ports:
+      - "127.0.0.1:${NPC_MANAGER_PORT:-8078}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - net_bridge
 

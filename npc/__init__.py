@@ -1,1 +1,1 @@
-"""One WebSocket controller thread per Little Acre resident."""
+"""Little Acre resident controllers and process supervisor."""
