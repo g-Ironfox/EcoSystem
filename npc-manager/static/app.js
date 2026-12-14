@@ -3,6 +3,7 @@ const fields = $('settings').elements;
 const phases = {connecting:'连接中',reconnecting:'重连中',syncing:'同步中',eating:'进食',blocked:'等待条件',dead:'已死亡',tilling:'耕地',sowing:'播种',watering:'浇水',harvesting:'收割',threshing:'脱粒',storing:'入库',walking_to_storage:'前往仓库',walking_to_field:'前往田地',walking_to_machine:'前往机器',growing:'等待成熟',waiting_field:'等待耕地',waiting_seeds:'等待种子',waiting_tools:'等待工具',working_oven:'烘焙','working_stone-mill':'磨粉','working_prep-board':'揉面'};
 let rows = [], editing, loading = false, saving = false, roomsRequest = 0;
 const defaultAlgorithm = api('algorithm/default').then(result=>result.source);
+const gameUiUrl = api('ui-config').then(result=>result.game_url);
 async function api(path, options) {
   const res = await fetch('/api/'+path, options);
   const data = await res.json();
@@ -87,8 +88,11 @@ async function edit(row) {
   renderStatus(row);
   fields.enabled.checked=c.enabled;
   for(const key of ['speed','tick_hz','seed']) fields[key].value=c[key];
-  const algorithm=c.algorithm || await defaultAlgorithm;
+  const [algorithm, gameUrl]=await Promise.all([c.algorithm || defaultAlgorithm, gameUiUrl]);
   if(request!==roomsRequest) return;
+  const observeUrl=new URL('/', gameUrl);
+  observeUrl.search=new URLSearchParams({room_id:c.room,user_id:row.id,mode:'observer'});
+  $('observe').href=observeUrl.href;
   fields.algorithm.value=algorithm;
   if(!c.algorithm) editing={...row,config:{...c,algorithm}};
   fields.room.replaceChildren(new Option(c.room,c.room));

@@ -33,6 +33,9 @@ b, small { display: block; }
 .pending { background: #fff0d3; color: #875620; }
 #editor { min-width: 0; min-height: 0; overflow-y: auto; padding: clamp(24px, 4vw, 52px) clamp(24px, 4.5vw, 64px); border-left: 1px solid #e1e8df; background: #fff; }
 #settings { width: min(100%, 760px); }
+.editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.observe-link { flex: 0 0 auto; padding: 7px 11px; border: 1px solid #d2ddd3; border-radius: 7px; color: #21654d; font-size: 13px; font-weight: 650; text-decoration: none; }
+.observe-link:hover { background: #edf4ed; }
 #status { margin: 7px 0 28px; }
 fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 label { min-height: 48px; margin: 0 0 13px; font-size: 15px; }
@@ -53,6 +56,8 @@ p:empty { display: none; }
   main { width: 100%; height: auto; min-height: 100dvh; padding: 18px 12px; }
   header { padding: 0 2px 14px; }
   h1 { font-size: 24px; }
+  .editor-heading { align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .observe-link { padding: 6px 9px; }
   .workspace { flex: initial; min-height: 0; overflow: visible; grid-template-columns: minmax(0, 1fr); }
   .roster { min-height: 0; }
   #list { flex: initial; max-height: min(36dvh, 280px); }

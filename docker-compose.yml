@@ -73,6 +73,7 @@ services:
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       GAME_HTTP_URL: http://webui_aaagora:8000
+      GAME_UI_URL: ${GAME_UI_URL:-http://127.0.0.1:${WEBUI_PORT:-8077}}
     ports:
       - "127.0.0.1:${NPC_MANAGER_PORT:-8078}:8000"
     healthcheck:
