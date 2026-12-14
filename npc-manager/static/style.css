@@ -37,6 +37,9 @@ b, small { display: block; }
 fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 label { min-height: 48px; margin: 0 0 13px; font-size: 15px; }
 label input:not([type="checkbox"]), label select { width: min(58%, 420px); min-width: 0; }
+.algorithm-label { justify-content: flex-start; min-height: 0; margin: 28px 0 8px; font-weight: 650; }
+#algorithm { display: block; width: 100%; min-height: 360px; resize: vertical; padding: 14px 16px; border: 1px solid #cfdad0; border-radius: 8px; background: #f8faf7; color: #263d32; font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 4; white-space: pre; overflow: auto; }
+#algorithm-help { margin: 7px 0 0; font-size: 12px; }
 input[type="checkbox"] { width: 20px; height: 20px; accent-color: #21654d; }
 footer { justify-content: end; margin-top: 24px; }
 #save { background: #21654d; color: white; }
@@ -57,4 +60,5 @@ p:empty { display: none; }
   #status { margin-bottom: 20px; }
   label { gap: 10px; }
   label input:not([type="checkbox"]), label select { width: 55%; }
+  #algorithm { min-height: 300px; font-size: 12px; }
 }

@@ -14,6 +14,7 @@ from npc.control import COMMANDS, RESIDENTS, Config, client, snapshot
 
 STATIC = Path(__file__).parent / 'static'
 ROOMS = os.getenv('GAME_HTTP_URL', 'http://webui:8000').rstrip('/') + '/api/admin/rooms'
+DEFAULT_ALGORITHM = Path(__file__).parent / 'npc' / 'farm_policy.ag'
 
 
 @asynccontextmanager
@@ -50,6 +51,11 @@ def index():
 async def health():
     await app.state.db.ping()
     return {'status': 'ok'}
+
+
+@app.get('/api/algorithm/default')
+def default_algorithm():
+    return {'source': DEFAULT_ALGORITHM.read_text(encoding='utf-8')}
 
 
 @app.get('/api/npcs')

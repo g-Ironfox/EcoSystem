@@ -28,6 +28,7 @@ class Settings:
     speed: float = 40.0
     tick_hz: float = 10.0
     seed: int = 0
+    algorithm: str = ''
     health_port: int = 9000
 
     def __post_init__(self) -> None:
@@ -84,7 +85,7 @@ class NpcController(threading.Thread):
         return f"{self.settings.game_url.rstrip('/')}/ws/{quote(self.settings.room, safe='')}?{query}"
 
     def _control(self, socket: Any, welcome: dict[str, Any]) -> None:
-        with ActionRuntime(welcome, self.slot, self.residents, self.settings.speed) as farmer:
+        with ActionRuntime(welcome, self.slot, self.residents, self.settings.speed, self.settings.algorithm) as farmer:
             self._execute(socket, farmer)
 
     def _execute(self, socket: Any, farmer: ActionRuntime) -> None:

@@ -16,6 +16,9 @@
 <label>移动速度 (px/s)<input name="speed" type="number" min="0" max="200" step="any" required></label>
 <label>决策频率 (Hz)<input name="tick_hz" type="number" min="1" max="30" step="any" required></label>
 <label>随机种子<input name="seed" type="number" min="-9007199254740991" max="9007199254740991" required></label>
+<label class="algorithm-label" for="algorithm">AgLang 决策算法</label>
+<textarea id="algorithm" name="algorithm" maxlength="32000" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="algorithm-help"></textarea>
+<p id="algorithm-help">每次触发决策时调用 decide，只需返回一个 Action。留空会使用内置默认算法。</p>
 </fieldset>
 <p id="notice" role="status"></p><p id="error" role="alert"></p>
 <footer><button type="button" id="cancel">重置</button><button id="save">保存并应用</button></footer>

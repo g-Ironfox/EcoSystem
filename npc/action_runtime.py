@@ -17,16 +17,18 @@ OBJECTS = {'thresher': 1, 'stone-mill': 2, 'prep-board': 3, 'oven': 4, 'crate': 
 EVENTS = {'state': 1, 'map': 3, 'inventory': 4, 'plot': 5, 'machine': 6}
 
 
-@lru_cache(maxsize=1)
-def program():
-    return aglang.compile(Path(__file__).with_name('farm_policy.ag').read_text(encoding='utf-8'))
+@lru_cache(maxsize=32)
+def program(source=''):
+    if not source:
+        source = Path(__file__).with_name('farm_policy.ag').read_text(encoding='utf-8')
+    return aglang.compile(source)
 
 
 class ActionRuntime(FarmWorld):
-    def __init__(self, welcome, slot, residents, speed=40):
+    def __init__(self, welcome, slot, residents, speed=40, algorithm=''):
         super().__init__(welcome, slot, residents, speed)
         self.connection = welcome.get('connectionId')
-        self.vm = program().create_vm(memory_limit=250_000)
+        self.vm = program(algorithm).create_vm(memory_limit=250_000)
         self.memory = self.vm.alloc('struct Memory')
         self.decide = self.vm.function('decide', returns=aglang.AgType.struct('Action'))
         # Observations are bounded; the terminal event is never evicted by broadcasts.
