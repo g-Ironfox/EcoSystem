@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from database import db_session, execute, registry_session
 from nutrition import STARVATION_DEATH_SECONDS, life_state
+from world_time import DEFAULT_MINUTE_MS, WorldTime
 from game_settings import GameSettings, Task, write_overrides
 from map_data import DEFAULT_MAP, MapSave, with_starter_thresher, with_starter_stone_mill, with_starter_bakery
 from plots import ACTIONS, PlotError, changed_terrain, interact, terrain_at
@@ -55,6 +56,7 @@ WORLD = {"width": 72, "height": 48, "tileSize": 32, "borderTiles": 1}
 MOVEMENT_MARGIN = WORLD["borderTiles"] * WORLD["tileSize"] + WORLD["tileSize"] / 2
 rooms: dict[str, dict[str, Any]] = {}
 POSITION_SAVE_INTERVAL = 1.0
+WORLD_TIME_SAVE_INTERVAL = 1.0
 webui_dir = Path(__file__).parent
 frontend_dist = Path(os.environ.get("FRONTEND_DIST", webui_dir / "frontend" / "dist")).resolve()
 SKINS = json.loads((webui_dir / "frontend/src/assets/skins.json").read_text(encoding="utf-8"))
@@ -69,6 +71,7 @@ def utc_now() -> str:
 
 def initialize_world(connection):
     execute(connection, "CREATE TABLE IF NOT EXISTS game_settings (singleton BOOLEAN PRIMARY KEY CHECK (singleton), body JSONB NOT NULL)")
+    execute(connection, "CREATE TABLE IF NOT EXISTS game_world_time (singleton BOOLEAN PRIMARY KEY CHECK (singleton), elapsed_ns BIGINT NOT NULL CHECK (elapsed_ns >= 0))")
     execute(connection, "CREATE TABLE IF NOT EXISTS game_plots (cell TEXT PRIMARY KEY, body JSONB NOT NULL)")
     execute(connection, """CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
@@ -176,16 +179,37 @@ async def shutdown():
 async def stop_world(runtime):
     runtime.writer.stop.set()
     runtime.clock.stop.set()
+    runtime.world_time_stop.set()
     watchers = list(runtime.room["machine_watchers"].values())
     for task in watchers:
         task.cancel()
     await asyncio.gather(*watchers, return_exceptions=True)
     await asyncio.gather(*runtime.tasks)
     with worlds.bind(runtime):
+        await flush_world_time(runtime)
         await runtime.writer.flush()
         await runtime.clock.flush()
     worlds.running.pop(runtime.room_id)
     rooms.pop(runtime.room_id, None)
+
+
+async def flush_world_time(runtime):
+    async with runtime.settings_lock:
+        elapsed_ns = runtime.room["world_time"].checkpoint()
+        if elapsed_ns > runtime.saved_world_time_ns:
+            await run_blocking(worlds.save_world_time, elapsed_ns)
+            runtime.saved_world_time_ns = elapsed_ns
+
+
+async def run_world_time_saves(runtime):
+    while not runtime.world_time_stop.is_set():
+        try:
+            await asyncio.wait_for(runtime.world_time_stop.wait(), timeout=WORLD_TIME_SAVE_INTERVAL)
+        except TimeoutError:
+            try:
+                await flush_world_time(runtime)
+            except Exception:
+                LOG.exception("World clock checkpoint failed for %s; will retry", runtime.room_id)
 
 
 async def start_world(room_id):
@@ -193,14 +217,16 @@ async def start_world(room_id):
     async with worlds.lock:
         runtime = worlds.running.get(room_id)
         if runtime is None:
-            schema, plots, settings = await run_blocking(worlds.load, room_id)
+            schema, plots, settings, elapsed_ns = await run_blocking(worlds.load, room_id)
             room = get_room(room_id)
             room["plots"] = plots
-            runtime = worlds.Runtime(room_id, schema, room, settings=settings)
+            room["world_time"] = WorldTime(minute_ms=settings.get("world_minute_ms", DEFAULT_MINUTE_MS), elapsed_ns=elapsed_ns)
+            runtime = worlds.Runtime(room_id, schema, room, settings=settings, saved_world_time_ns=elapsed_ns)
             worlds.running[room_id] = runtime
             with worlds.bind(runtime):
                 runtime.tasks = [asyncio.create_task(runtime.writer.run(POSITION_SAVE_INTERVAL)),
-                                 asyncio.create_task(runtime.clock.run(sync_inventory))]
+                                 asyncio.create_task(runtime.clock.run(sync_inventory)),
+                                 asyncio.create_task(run_world_time_saves(runtime))]
         runtime.busy += 1
         return runtime
 
@@ -220,6 +246,7 @@ scoped = APIRouter(dependencies=[Depends(world_request)])
 def game_settings():
     runtime = worlds.current.get(None)
     defaults = {"growth_seconds": GROWTH_SECONDS, "starvation_seconds": STARVATION_DEATH_SECONDS,
+                "world_minute_ms": DEFAULT_MINUTE_MS,
                 "online_satiety_per_minute": 1,
                 **{f"{kind.replace('-', '_')}_seconds": RULES[kind]["durationMs"] // 1000 for kind in MACHINE_TYPES}}
     overrides = runtime.settings if runtime else {}
@@ -236,11 +263,24 @@ async def update_game_settings(body: GameSettings):
     runtime = worlds.current.get()
     async with runtime.settings_lock:
         settings = body.model_dump()
-        settings["task_costs"] = {**game_settings()["task_costs"], **body.task_costs}
-        await run_blocking(write_overrides, settings)
+        previous = game_settings()
+        settings["task_costs"] = {**previous["task_costs"], **body.task_costs}
+        if "world_minute_ms" not in body.model_fields_set:
+            settings["world_minute_ms"] = previous["world_minute_ms"]
+        clock = runtime.room["world_time"]
+        elapsed_ns = clock.checkpoint()
+        await run_blocking(save_room_settings, settings, elapsed_ns)
+        runtime.saved_world_time_ns = elapsed_ns
+        clock.set_minute_ms(settings["world_minute_ms"])
         runtime.settings = settings
         await broadcast(runtime.room_id, {"type": "settings", "settings": settings})
         return settings
+
+
+def save_room_settings(settings, elapsed_ns):
+    with db_session() as connection:
+        write_overrides(connection, settings)
+        worlds.write_world_time(connection, elapsed_ns)
 
 
 @app.get("/api/admin/rooms")
@@ -457,6 +497,8 @@ def get_room(room_id: str) -> dict[str, Any]:
     if "machine_lock" not in room:
         room["machine_lock"] = asyncio.Lock()
     room.setdefault("connecting_players", set())
+    if "world_time" not in room:
+        room["world_time"] = WorldTime()
     return room
 
 
@@ -505,7 +547,7 @@ def public_state(room_id: str) -> dict[str, Any]:
     occupied_machines = {job.machine_id: job.job_id for job in room["machine_tasks"].values()}
     return {"type": "state", "roomId": room_id, "players": room["players"], "plots": room["plots"],
             "occupiedMachines": occupied_machines, "machineTasks": machine_state(room),
-            "serverTime": int(time.time() * 1000)}
+            "serverTime": int(time.time() * 1000), "worldTime": room["world_time"].snapshot()}
 
 
 async def broadcast(room_id: str, message: dict[str, Any]) -> None:
@@ -529,6 +571,8 @@ async def disconnect_user(user_id: str, reason: str) -> None:
     if job:
         released_jobs.append((room_id, job))
     removed = room["player_sockets"].pop(user_id, set()) | room["observer_sockets"].pop(user_id, set())
+    for socket in removed:
+        room["world_time"].disconnect(socket)
     removed_sockets.update(removed)
     room["sockets"].difference_update(removed)
     player = room["players"].pop(user_id, None)
@@ -1183,6 +1227,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             pending_players.discard(user_id)
             room["player_sockets"].setdefault(user_id, set()).add(socket)
             worlds.current.get().clock.connect(user_id, connection_id)
+            room["world_time"].heartbeat(socket)
         room["sockets"].add(socket)
         await broadcast(room_id, public_state(room_id))
         while True:
@@ -1190,12 +1235,18 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
                 raw = await socket.receive_json()
                 if not isinstance(raw, dict):
                     continue
+                sockets = room["observer_sockets"] if observer else room["player_sockets"]
+                if socket not in sockets.get(user_id, set()):
+                    break
+                if raw.get("type") == "heartbeat":
+                    clock = room["world_time"]
+                    if not observer:
+                        clock.heartbeat(socket)
+                    await socket.send_json({"type": "heartbeat", "worldTime": clock.snapshot()})
+                    continue
                 message = GameAction.model_validate(raw).model_dump(exclude_none=True)
             except (ValueError, TypeError, ValidationError):
                 continue
-            sockets = room["observer_sockets"] if observer else room["player_sockets"]
-            if socket not in sockets.get(user_id, set()):
-                break
             try:
                 result = await apply_action(room_id, player, message, connection_id, read_only=observer)
                 if message.get("type") == "storage" and message.get("action") == "open" and result.get("inventory") is not None:
@@ -1214,6 +1265,7 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             if not observers:
                 room["observer_sockets"].pop(user_id, None)
         else:
+            room["world_time"].disconnect(socket)
             worlds.current.get().clock.disconnect(user_id, connection_id)
             # Release control before awaiting persistence so a reconnect is not
             # rejected while the previous connection saves its final state.

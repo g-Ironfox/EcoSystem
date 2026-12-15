@@ -1,0 +1,538 @@
+[
+  {
+    "id": "xinghe",
+    "name": "杏禾",
+    "subtitle": "把春天穿在身上",
+    "description": "杏棕短发、嫩叶发夹、鼠尾草绿衬衣与奶油白围裙。腰间的陶色细带和花篮，让温暖的颜色聚在身体中段。",
+    "hair": "#b97e62",
+    "hair_light": "#edbc8c",
+    "hair_shadow": "#80584f",
+    "cloth": "#7e9b78",
+    "light": "#b0c39a",
+    "dark": "#536e5d",
+    "accent": "#d88870",
+    "eye": "#7d9360",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xinghe-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-xinghe",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "xiling",
+    "name": "汐铃",
+    "subtitle": "风会把信带到哪里",
+    "description": "雾蓝侧马尾、麦黄色发带、短外套和浅色领巾。长短不对称的头发与斜挎邮包，构成轻快的斜线。",
+    "hair": "#6f96a7",
+    "hair_light": "#afd0d0",
+    "hair_shadow": "#4d667f",
+    "cloth": "#618d9a",
+    "light": "#a1c2be",
+    "dark": "#465f76",
+    "accent": "#dfb96f",
+    "eye": "#638f94",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xiling-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-xiling",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "shuoye",
+    "name": "朔野",
+    "subtitle": "旧东西也有明亮的一面",
+    "description": "深栗碎发、额前黄铜护目镜、琥珀色工装夹克。深色内搭留出安静的中心，袋口与卷袖集中表现手工质感。",
+    "hair": "#635260",
+    "hair_light": "#a18483",
+    "hair_shadow": "#413e50",
+    "cloth": "#c1965e",
+    "light": "#e8c78b",
+    "dark": "#8c694d",
+    "accent": "#719a95",
+    "eye": "#b28958",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "shuoye-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-shuoye",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "xingtai",
+    "name": "星苔",
+    "subtitle": "口袋里藏着一小片夜空",
+    "description": "灰紫双辫、鼠尾草绿短披肩、奶油白裙摆和黄铜星扣。柔软的钟形外轮廓，与几处清楚的星形亮点相互呼应。",
+    "hair": "#a596b6",
+    "hair_light": "#d9c9d7",
+    "hair_shadow": "#746c90",
+    "cloth": "#7a947d",
+    "light": "#afc0a0",
+    "dark": "#526c65",
+    "accent": "#e3c17d",
+    "eye": "#8d77a5",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "sheet": "xingtai-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-xingtai",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "lisui",
+    "name": "栗穗",
+    "subtitle": "新烤的香气，沿小路散开",
+    "description": "麦金色盘发藏在奶油头巾下，砖红长围裙收成细腰，蓬松袖口露出浅色衬衣。小面包篮与围裙上的麦穗绣线呼应。",
+    "hair": "#c09a62",
+    "hair_light": "#edce91",
+    "hair_shadow": "#886c51",
+    "cloth": "#b77565",
+    "light": "#e2a58a",
+    "dark": "#80584f",
+    "accent": "#96ad89",
+    "eye": "#8a8d5c",
+    "skin": "#f2ceb0",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "lisui-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-lisui",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "chengyu",
+    "name": "澄雨",
+    "subtitle": "听见雨落在叶子上",
+    "description": "墨绿短发藏在麦黄色兜帽里，直身雨衣配灰蓝卷边与深色短靴。衣襟只留三枚纽扣，合拢的小伞成为一道细长的轮廓。",
+    "hair": "#56827a",
+    "hair_light": "#9ab7a0",
+    "hair_shadow": "#3d5e5e",
+    "cloth": "#d5b770",
+    "light": "#f2d99a",
+    "dark": "#9a8056",
+    "accent": "#6b9299",
+    "eye": "#718d8a",
+    "skin": "#edc6a9",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "chengyu-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-chengyu",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "feixian",
+    "name": "绯弦",
+    "subtitle": "风在琴弦上停了一会儿",
+    "description": "低束的绯棕长发、宽袖浅衬衣与灰蓝马甲，把轮廓拉得轻而修长。细领结与梨形小弦琴，给安静的衣服留下一处节奏。",
+    "hair": "#936873",
+    "hair_light": "#c89a91",
+    "hair_shadow": "#624e61",
+    "cloth": "#697e91",
+    "light": "#a3b3bc",
+    "dark": "#48576d",
+    "accent": "#d4af75",
+    "eye": "#94734e",
+    "skin": "#ddb090",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "feixian-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-feixian",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "lingsha",
+    "name": "铃砂",
+    "subtitle": "把手边的小事慢慢做完",
+    "description": "浅灰卷发、细圆眼镜、交叠的青瓷色工作衫与宽裤。暖陶色束带收住袖口和腰线，侧边的画笔布卷显出温和的手工气息。",
+    "hair": "#c4c3b8",
+    "hair_light": "#eee4cc",
+    "hair_shadow": "#8e9295",
+    "cloth": "#6d9994",
+    "light": "#a6c0af",
+    "dark": "#4b706d",
+    "accent": "#bd8868",
+    "eye": "#7a8992",
+    "skin": "#f1cdb1",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "lingsha-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-lingsha",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "yuejian",
+    "name": "月见",
+    "role": "月帽见习生",
+    "subtitle": "把星图折好，再去街角买一杯热牛奶",
+    "description": "偏向一侧的弯尖月帽、银丁香长发和靛蓝短披风，组成上宽下收的剪影。黄铜月牙与腰侧珊瑚色小书相互呼应，奶油领结让深色衣服有一个明亮的中心。",
+    "hair": "#b6aad1",
+    "hair_light": "#e2d8e8",
+    "hair_shadow": "#7c739f",
+    "cloth": "#59658b",
+    "light": "#8998b6",
+    "dark": "#414b6c",
+    "accent": "#dfb976",
+    "eye": "#b4915e",
+    "skin": "#f3d0b1",
+    "traits": [
+      "弯尖月帽 / 银丁香长发 / 靛蓝短披风",
+      "黄铜月牙 / 奶油领结 / 珊瑚色星图书"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "yuejian-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-yuejian",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "feiyu",
+    "name": "绯羽",
+    "role": "风铃社少女",
+    "subtitle": "她跑过时，发带比风先转过街角",
+    "description": "珊瑚红高双马尾向两侧扬开，薄荷色发带和深蓝水手领各自占据清楚的位置。奶油短上衣搭配朱莓百褶裙，前襟的大蝴蝶结把轻快的颜色聚在脸下。",
+    "hair": "#c8797f",
+    "hair_light": "#efa99c",
+    "hair_shadow": "#935c70",
+    "cloth": "#be6b77",
+    "light": "#e99998",
+    "dark": "#865267",
+    "accent": "#7ea99a",
+    "eye": "#779c8a",
+    "skin": "#f4cdb3",
+    "traits": [
+      "高双马尾 / 薄荷发带 / 深蓝水手领",
+      "前襟大蝴蝶结 / 朱莓百褶裙 / 奶油长袜"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "feiyu-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-feiyu",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "youbai",
+    "name": "柚白",
+    "role": "兔耳采药人",
+    "subtitle": "兔耳先听见了草丛里的动静",
+    "description": "一竖一斜的长兔耳、奶油白蓬发和翡翠绿斗篷，构成上轻下圆的形状。粉色耳内与莓色眼睛呼应，胸前黄铜铃和侧边草药袋给柔软的服装留下两处清楚的小细节。",
+    "hair": "#e1d7bd",
+    "hair_light": "#fff0d5",
+    "hair_shadow": "#b3a993",
+    "cloth": "#79a38e",
+    "light": "#b0c9a4",
+    "dark": "#50766c",
+    "accent": "#d8a2a5",
+    "eye": "#aa758b",
+    "skin": "#f4d4bb",
+    "traits": [
+      "一竖一斜长兔耳 / 奶油蓬发 / 翡翠斗篷",
+      "粉色耳内 / 黄铜铃 / 侧边草药袋"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "youbai-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-youbai",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "canglin",
+    "name": "苍凛",
+    "role": "晴空旅行者",
+    "subtitle": "披巾还带着山口清晨的风",
+    "description": "墨蓝碎发间露出一束浅青挑染，奶油色单肩披巾与另一侧的长围巾形成不对称。长外套的双开衩、赭金腰带和卷起的地图，给修长的剪影留出旅行的痕迹。",
+    "hair": "#4e647e",
+    "hair_light": "#a6c6cb",
+    "hair_shadow": "#394a63",
+    "cloth": "#5e7d91",
+    "light": "#96b5bc",
+    "dark": "#40596e",
+    "accent": "#cba16b",
+    "eye": "#ba935b",
+    "skin": "#edc5aa",
+    "traits": [
+      "墨蓝碎发 / 浅青挑染 / 奶油单肩披巾",
+      "双开衩长外套 / 长围巾 / 赭金腰带与地图卷"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-03",
+    "assetBase": "wave-03/",
+    "sheet": "canglin-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-canglin",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  }
+]

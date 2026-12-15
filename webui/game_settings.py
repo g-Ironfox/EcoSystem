@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.types.json import Jsonb
 
-from database import db_session
+from world_time import DEFAULT_MINUTE_MS
 
 Seconds = Annotated[int, Field(strict=True, ge=1, le=86400)]
 Task = Literal["hoe", "seed", "water", "harvest", "thresher", "stone-mill", "prep-board", "oven"]
@@ -22,6 +22,7 @@ class GameSettings(BaseModel):
     oven_seconds: Seconds
     task_costs: dict[Task, SatietyCost] = Field(default_factory=dict)
     online_satiety_per_minute: OnlineRate = 1
+    world_minute_ms: Annotated[int, Field(strict=True, ge=100, le=60000)] = DEFAULT_MINUTE_MS
 
 
 def read_overrides(connection):
@@ -29,7 +30,6 @@ def read_overrides(connection):
     return row["body"] if row else {}
 
 
-def write_overrides(settings):
-    with db_session() as connection:
-        connection.execute("""INSERT INTO game_settings (singleton, body) VALUES (TRUE, %s)
-            ON CONFLICT (singleton) DO UPDATE SET body = EXCLUDED.body""", (Jsonb(settings),))
+def write_overrides(connection, settings):
+    connection.execute("""INSERT INTO game_settings (singleton, body) VALUES (TRUE, %s)
+        ON CONFLICT (singleton) DO UPDATE SET body = EXCLUDED.body""", (Jsonb(settings),))

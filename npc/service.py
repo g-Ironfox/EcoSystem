@@ -95,9 +95,12 @@ class NpcController(threading.Thread):
         # Executor ticks drive movement and holds independently of AgLang decisions.
         period = min(1 / self.settings.tick_hz, farmer.HEARTBEAT_SECONDS)
         previous = time.monotonic()
-        deadline = previous
+        deadline = heartbeat_at = previous
         while not self.stop_event.is_set():
             now = time.monotonic()
+            if now >= heartbeat_at:
+                socket.send(json.dumps({"type": "heartbeat"}))
+                heartbeat_at = now + 1
             tick_due = now >= deadline
             decision_at = farmer.decision_at()
             if tick_due or (decision_at is not None and now >= decision_at):
@@ -116,7 +119,8 @@ class NpcController(threading.Thread):
                 continue
             if incoming.get("type") == "error":
                 raise RuntimeError(incoming.get("message", "Game rejected controller"))
-            farmer.receive(incoming, time.monotonic())
+            if incoming.get("type") != "heartbeat":
+                farmer.receive(incoming, time.monotonic())
 
     def run(self) -> None:
         delay = 0.5

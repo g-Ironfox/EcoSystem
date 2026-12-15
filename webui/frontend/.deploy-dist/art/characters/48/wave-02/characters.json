@@ -1,0 +1,178 @@
+[
+  {
+    "id": "lisui",
+    "name": "栗穗",
+    "subtitle": "新烤的香气，沿小路散开",
+    "description": "麦金色盘发藏在奶油头巾下，砖红长围裙收成细腰，蓬松袖口露出浅色衬衣。小面包篮与围裙上的麦穗绣线呼应。",
+    "hair": "#c09a62",
+    "hair_light": "#edce91",
+    "hair_shadow": "#886c51",
+    "cloth": "#b77565",
+    "light": "#e2a58a",
+    "dark": "#80584f",
+    "accent": "#96ad89",
+    "eye": "#8a8d5c",
+    "skin": "#f2ceb0",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "lisui-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-lisui",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "chengyu",
+    "name": "澄雨",
+    "subtitle": "听见雨落在叶子上",
+    "description": "墨绿短发藏在麦黄色兜帽里，直身雨衣配灰蓝卷边与深色短靴。衣襟只留三枚纽扣，合拢的小伞成为一道细长的轮廓。",
+    "hair": "#56827a",
+    "hair_light": "#9ab7a0",
+    "hair_shadow": "#3d5e5e",
+    "cloth": "#d5b770",
+    "light": "#f2d99a",
+    "dark": "#9a8056",
+    "accent": "#6b9299",
+    "eye": "#718d8a",
+    "skin": "#edc6a9",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "chengyu-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-chengyu",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "feixian",
+    "name": "绯弦",
+    "subtitle": "风在琴弦上停了一会儿",
+    "description": "低束的绯棕长发、宽袖浅衬衣与灰蓝马甲，把轮廓拉得轻而修长。细领结与梨形小弦琴，给安静的衣服留下一处节奏。",
+    "hair": "#936873",
+    "hair_light": "#c89a91",
+    "hair_shadow": "#624e61",
+    "cloth": "#697e91",
+    "light": "#a3b3bc",
+    "dark": "#48576d",
+    "accent": "#d4af75",
+    "eye": "#94734e",
+    "skin": "#ddb090",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "feixian-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-feixian",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  },
+  {
+    "id": "lingsha",
+    "name": "铃砂",
+    "subtitle": "把手边的小事慢慢做完",
+    "description": "浅灰卷发、细圆眼镜、交叠的青瓷色工作衫与宽裤。暖陶色束带收住袖口和腰线，侧边的画笔布卷显出温和的手工气息。",
+    "hair": "#c4c3b8",
+    "hair_light": "#eee4cc",
+    "hair_shadow": "#8e9295",
+    "cloth": "#6d9994",
+    "light": "#a6c0af",
+    "dark": "#4b706d",
+    "accent": "#bd8868",
+    "eye": "#7a8992",
+    "skin": "#f1cdb1",
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-02",
+    "assetBase": "wave-02/",
+    "sheet": "lingsha-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-lingsha",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ]
+  }
+]

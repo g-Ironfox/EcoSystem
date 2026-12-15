@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>像素网格采样器</title>
+<style>
+  :root{color-scheme:dark;--bg:#101411;--panel:#181f1a;--line:#303a32;--text:#edf3e9;--muted:#9eaa9f;--accent:#b9f27c;--cyan:#55e6cf}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+  main{max-width:1200px;margin:auto;padding:28px 22px 48px} h1{font-size:26px;margin:0 0 6px;letter-spacing:.01em} .intro{margin:0 0 22px;color:var(--muted)}
+  .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:16px}
+  input[type=file]{display:none}.upload{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border-radius:9px;background:var(--accent);color:#162015;font-weight:700;cursor:pointer}
+  .filename{color:var(--muted);font-size:13px;min-width:130px}.controls{display:flex;gap:10px 16px;align-items:end;flex-wrap:wrap;margin-left:auto}
+  label.control{display:grid;gap:5px;color:var(--muted);font-size:12px} label.toggle{display:flex;align-items:center;gap:7px;min-height:38px;white-space:nowrap} label.toggle input{accent-color:var(--accent)} .mode-control{display:flex;align-items:center;gap:8px;min-height:38px;color:var(--muted);font-size:12px;white-space:nowrap}.mode-control label{display:inline-flex;align-items:center;gap:3px}.mode-control input{accent-color:var(--accent);margin:0} input[type=number]{width:82px;background:#0f1410;color:var(--text);border:1px solid #3a473c;border-radius:7px;padding:8px;font:inherit;font-size:14px}
+  button{border:1px solid #465447;color:var(--text);background:#242d26;border-radius:8px;padding:9px 13px;cursor:pointer;font:inherit}button:hover{border-color:var(--accent)}button:disabled{opacity:.45;cursor:not-allowed}
+  .views{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}.cardhead{padding:13px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px}.cardhead h2{font-size:15px;margin:0}.meta{font-size:12px;color:var(--muted)}
+  .stage{height:min(68vh,720px);min-height:300px;padding:14px;display:flex;align-items:center;justify-content:center;overflow:auto;background-color:#111712;background-image:linear-gradient(45deg,#1b241d 25%,transparent 25%),linear-gradient(-45deg,#1b241d 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1b241d 75%),linear-gradient(-45deg,transparent 75%,#1b241d 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
+  canvas{display:block;max-width:100%;max-height:100%;object-fit:contain} #sourceCanvas{width:auto;height:auto;image-rendering:auto} #resultCanvas{width:auto;height:auto;image-rendering:pixelated;image-rendering:crisp-edges}
+  .empty{color:var(--muted);text-align:center;max-width:280px}.empty strong{display:block;color:var(--text);margin-bottom:6px}
+  .bottom{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .hint{margin-top:14px;color:var(--muted);font-size:13px}.hint b{color:var(--cyan)}
+
+  .chart-stage{height:300px;min-height:260px;padding:14px;display:flex;align-items:stretch;overflow:hidden;background:#111712}
+  .chart-stage canvas{width:100%;height:100%;max-width:100%;max-height:none;image-rendering:auto}
+  @media(max-width:760px){main{padding:20px 12px}.views{grid-template-columns:1fr}.stage{height:55vh;min-height:240px}.controls{margin-left:0;width:100%}.filename{flex:1}}
+</style>
+</head>
+<body>
+<main>
+  <h1>像素网格采样器</h1>
+  <p class="intro">上传图片，微调网格起点与像素尺寸，实时比较采样结果。</p>
+  <section class="bar">
+    <label class="upload" for="file">选择图片</label><input id="file" type="file" accept="image/*">
+    <span class="filename" id="filename">尚未选择图片</span>
+    <div class="controls">
+      <label class="control">格子宽度<input id="cellW" type="number" min="0.1" max="512" step="0.1" value="16"></label>
+      <label class="control">格子高度<input id="cellH" type="number" min="0.1" max="512" step="0.1" value="16"></label>
+      <label class="control">X 偏移<input id="offsetX" type="number" step="0.1" value="0"></label>
+      <label class="control">Y 偏移<input id="offsetY" type="number" step="0.1" value="0"></label>
+      <label class="control" title="以当前网格极差分布计算并固定阈值">极差分位 (%)<input id="rangePercentile" type="number" min="50" max="99.9" step="0.1" value="95"></label>
+      <label class="control" title="每轮把偏移搜索区间分成 N 份">偏移分度 N<input id="offsetDivisions" type="number" min="2" max="16" step="1" value="6"></label>
+      <label class="control" title="每轮把偏移搜索范围缩小到上一轮的 1/N">迭代次数<input id="offsetIterations" type="number" min="1" max="8" step="1" value="3"></label>
+      <div class="control mode-control" role="radiogroup" aria-label="尺寸寻优方式" title="选择自动寻优时允许调整的尺寸参数"><span>尺寸约束</span><label><input type="radio" name="sizeMode" value="free" checked>自由</label><label><input type="radio" name="sizeMode" value="aspect">保持比例</label><label><input type="radio" name="sizeMode" value="fixed-size">尺寸固定</label></div>
+      <label class="control" title="量化主色模式下，每个 RGB 通道的分档数；档数越少，分组越粗"><span>主色档数 / 通道</span><input id="quantLevels" type="number" min="2" max="16" step="1" value="4"></label>
+      <button id="optimize" disabled title="在当前格子尺寸的 0.5 到 2 倍范围内搜索四个参数">自动寻优</button><button id="samplingMode" disabled title="按 RGB 每通道 4 级量化分组，输出覆盖面积最大的颜色组的组内平均色">切换到量化主色</button><button id="export" disabled>导出 PNG</button><button id="exportCsv" disabled>导出逐格统计 CSV</button>
+    </div>
+  </section>
+  <section class="views">
+    <article class="card">
+      <header class="cardhead"><h2>原图与采样网格</h2><span class="meta" id="sourceMeta">等待图片</span></header>
+      <div class="stage" id="sourceStage"><div class="empty"><strong>把图片放在这里</strong>支持 PNG、JPEG、WebP 等常见格式</div><canvas id="sourceCanvas" hidden></canvas></div>
+      <footer class="bottom"><span>亮青色线为采样边界</span><span>拖动偏移值对齐原图像素</span></footer>
+    </article>
+    <article class="card">
+      <header class="cardhead"><h2>采样结果</h2><span class="meta" id="resultMeta">等待图片</span></header>
+      <div class="stage" id="resultStage"><div class="empty"><strong>结果预览</strong>上传图片后会显示最近邻放大的采样结果</div><canvas id="resultCanvas" hidden></canvas></div>
+      <footer class="bottom"><span>每个放大色块对应一个采样格</span><span id="cellStats">悬停采样格查看该格统计</span></footer>
+    </article>
+  </section>
+  <section class="views metrics">
+    <article class="card">
+      <header class="cardhead"><h2>极差热图</h2><span class="meta" id="rangeMeta">等待图片</span></header>
+      <div class="stage"><canvas id="rangeCanvas" hidden></canvas></div>
+      <footer class="bottom"><span>颜色越暖，极差越大</span><span>悬停查看该格数值</span></footer>
+    </article>
+    <article class="card">
+      <header class="cardhead"><h2>方差热图</h2><span class="meta" id="varianceMeta">等待图片</span></header>
+      <div class="stage"><canvas id="varianceCanvas" hidden></canvas></div>
+      <footer class="bottom"><span>颜色越暖，方差越大</span><span>悬停查看该格数值</span></footer>
+    </article>
+  </section>
+  <section class="views distributions">
+    <article class="card">
+      <header class="cardhead"><h2>极差频数分布 · 柱形与曲线</h2><span class="meta">横轴：RGB 距离极差 · 纵轴：格子数</span></header>
+      <div class="chart-stage"><canvas id="rangeChart" hidden></canvas></div>
+      <footer class="bottom"><span>柱高表示区间格数，曲线显示分布走势</span><span id="rangeChartInfo">等待图片</span></footer>
+    </article>
+    <article class="card">
+      <header class="cardhead"><h2>方差频数分布 · 柱形与曲线</h2><span class="meta">横轴：RGB 距离方差 · 纵轴：格子数</span></header>
+      <div class="chart-stage"><canvas id="varianceChart" hidden></canvas></div>
+      <footer class="bottom"><span>柱高表示区间格数，曲线显示分布走势</span><span id="varianceChartInfo">等待图片</span></footer>
+    </article>
+  </section>
+  <p class="hint">自动寻优先按当前网格计算极差分位阈值，再最小化超阈值格子覆盖的原图面积比例；同时保留格子数量惩罚，避免退化为过密网格。尺寸搜索范围为当前值的 0.5–2 倍。</p>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const fileInput=$('file'), sourceCanvas=$('sourceCanvas'), resultCanvas=$('resultCanvas'), rangeCanvas=$('rangeCanvas'), varianceCanvas=$('varianceCanvas'), rangeChart=$('rangeChart'), varianceChart=$('varianceChart');
+  const sourceCtx=sourceCanvas.getContext('2d'), resultCtx=resultCanvas.getContext('2d');
+  const cellW=$('cellW'), cellH=$('cellH'), offsetX=$('offsetX'), offsetY=$('offsetY');
+  const sourceStage=$('sourceStage'), resultStage=$('resultStage');
+  let image=null, objectUrl=null, cellStats=[], gridInfo=null, samplingMode='average';const histogramInfo=new WeakMap();
+  function getQuantLevels(){return Math.max(2,Math.min(16,Math.round(Number($('quantLevels').value)||4)))}
+  function updateSamplingButton(){const button=$('samplingMode'),levels=getQuantLevels();button.textContent=samplingMode==='average'?'切换到量化主色':'切换到面积平均';button.title=samplingMode==='average'?`按 RGB 每通道 ${levels} 档量化分组，输出覆盖面积最大的颜色组的组内平均色`:'恢复按覆盖面积对颜色做线性平均';}
+  function positive(input, fallback=1){const n=Number(input.value);return Number.isFinite(n)&&n>0?n:fallback}
+  function drawHistogram(canvas,key,color,infoId){
+    if(!cellStats.length)return;
+    const values=cellStats.map(cell=>cell[key]),max=values.reduce((a,b)=>Math.max(a,b),0)||1,bins=Array(40).fill(0);
+    values.forEach(value=>bins[Math.min(bins.length-1,Math.floor(value/max*bins.length))]++);
+    const stage=canvas.parentElement,rect=stage.getBoundingClientRect(),width=Math.max(320,rect.width-28),height=Math.max(220,rect.height-28),dpr=window.devicePixelRatio||1;
+    canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);canvas.hidden=false;
+    const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
+    const plot={left:48,right:12,top:12,bottom:32},pw=width-plot.left-plot.right,ph=height-plot.top-plot.bottom,maxCount=Math.max(1,...bins);
+    ctx.font='11px system-ui,sans-serif';ctx.textAlign='right';ctx.textBaseline='middle';ctx.strokeStyle='#354139';ctx.fillStyle='#9eaa9f';ctx.lineWidth=1;
+    for(let i=0;i<=4;i++){const y=plot.top+ph*i/4;ctx.beginPath();ctx.moveTo(plot.left,y);ctx.lineTo(width-plot.right,y);ctx.stroke();ctx.fillText(String(Math.round(maxCount*(4-i)/4)),plot.left-8,y)}
+    ctx.strokeStyle='#758178';ctx.beginPath();ctx.moveTo(plot.left,plot.top);ctx.lineTo(plot.left,plot.top+ph);ctx.lineTo(width-plot.right,plot.top+ph);ctx.stroke();
+    ctx.textAlign='center';ctx.textBaseline='top';ctx.fillText('0',plot.left,plot.top+ph+7);ctx.fillText((max/2).toPrecision(3),plot.left+pw/2,plot.top+ph+7);ctx.fillText(max.toPrecision(3),plot.left+pw,plot.top+ph+7);
+    const slot=pw/bins.length,barWidth=Math.max(1,slot*.72);ctx.fillStyle=color+'77';
+    bins.forEach((count,i)=>{const barHeight=count/maxCount*ph;ctx.fillRect(plot.left+i*slot+(slot-barWidth)/2,plot.top+ph-barHeight,barWidth,barHeight)});
+    ctx.beginPath();bins.forEach((count,i)=>{const x=plot.left+pw*(i+.5)/bins.length,y=plot.top+ph*(1-count/maxCount);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});
+    ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.stroke();
+    ctx.lineTo(plot.left+pw*(bins.length-.5)/bins.length,plot.top+ph);ctx.lineTo(plot.left+pw*.5/bins.length,plot.top+ph);ctx.closePath();ctx.fillStyle=color+'22';ctx.fill();
+    histogramInfo.set(canvas,{bins,max,width,height,plot,pw,ph,key,infoId});
+    $(infoId).textContent=`${values.length} 格 · 0–${max.toPrecision(3)}`;
+  }
+  function inspectHistogram(e,canvas){
+    const data=histogramInfo.get(canvas);if(!data)return;
+    const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*data.width-data.plot.left;
+    if(x<0||x>data.pw)return;
+    const bin=Math.max(0,Math.min(data.bins.length-1,Math.floor(x/data.pw*data.bins.length))),lo=data.max*bin/data.bins.length,hi=data.max*(bin+1)/data.bins.length;
+    $(data.infoId).textContent=`区间 ${lo.toPrecision(3)}–${hi.toPrecision(3)} · ${data.bins[bin]} 格`;
+  }
+  function drawMetric(canvas,key,metaId){
+    if(!gridInfo||!cellStats.length)return;
+    const {cols,rows}=gridInfo,scale=12,values=cellStats.map(cell=>cell[key]),sorted=[...values].sort((a,b)=>a-b);
+    const cap=sorted[Math.max(0,Math.ceil(sorted.length*.95)-1)]||Math.max(...values)||0;
+    canvas.width=cols*scale;canvas.height=rows*scale;canvas.hidden=false;
+    const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+    cellStats.forEach(cell=>{const t=cap>0?Math.min(1,cell[key]/cap):0,hue=170*(1-t);ctx.fillStyle=`hsl(${hue}, 82%, ${27+24*t}%)`;ctx.fillRect(cell.col*scale,cell.row*scale,scale,scale)});
+    $(metaId).textContent=`0 – ${cap.toFixed(2)} · 色阶上限取第 95 百分位`;
+  }
+  function draw(){
+    if(!image)return;
+    const w=image.naturalWidth,h=image.naturalHeight,cw=positive(cellW,16),ch=positive(cellH,16),ox=(Number(offsetX.value)||0),oy=(Number(offsetY.value)||0),quantLevels=getQuantLevels();
+    const quantizeChannel=value=>Math.min(quantLevels-1,Math.floor(value*quantLevels/256));
+    sourceCanvas.width=w;sourceCanvas.height=h;sourceCanvas.hidden=false;
+    sourceStage.querySelector('.empty')?.remove();
+    sourceCtx.clearRect(0,0,w,h);sourceCtx.drawImage(image,0,0);const sourcePixels=sourceCtx.getImageData(0,0,w,h).data;
+    sourceCtx.save();sourceCtx.beginPath();sourceCtx.rect(0,0,w,h);sourceCtx.clip();
+    sourceCtx.strokeStyle='rgba(55,245,218,.88)';sourceCtx.lineWidth=1;sourceCtx.beginPath();
+    for(let x=ox;x<=w;x+=cw){sourceCtx.moveTo(x+.5,0);sourceCtx.lineTo(x+.5,h)}
+    for(let x=ox-cw;x>=0;x-=cw){sourceCtx.moveTo(x+.5,0);sourceCtx.lineTo(x+.5,h)}
+    for(let y=oy;y<=h;y+=ch){sourceCtx.moveTo(0,y+.5);sourceCtx.lineTo(w,y+.5)}
+    for(let y=oy-ch;y>=0;y-=ch){sourceCtx.moveTo(0,y+.5);sourceCtx.lineTo(w,y+.5)}
+    sourceCtx.stroke();sourceCtx.restore();
+
+    // Each output pixel is the area-weighted average of source pixels covered by that grid cell.
+    const x0=Math.floor((0-ox)/cw),x1=Math.ceil((w-ox)/cw)-1;
+    const y0=Math.floor((0-oy)/ch),y1=Math.ceil((h-oy)/ch)-1;
+    const cols=Math.max(1,x1-x0+1),rows=Math.max(1,y1-y0+1),scale=12;
+    if(cols*rows>120000){$('resultMeta').textContent='格子数量过多，请增大格子尺寸';$('export').disabled=true;$('exportCsv').disabled=true;$('optimize').disabled=true;return}
+    const src=sourcePixels;
+    const sampled=new ImageData(cols,rows);cellStats=[];gridInfo={cols,rows,cw,ch,ox,oy,x0,y0};
+    const pixelAt=(x,y,c)=>src[(y*w+x)*4+c];
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      const gx=ox+(x0+col)*cw,gy=oy+(y0+row)*ch;
+      const sx=Math.max(0,gx),sy=Math.max(0,gy),ex=Math.min(w,gx+cw),ey=Math.min(h,gy+ch);
+      const ix0=Math.max(0,Math.floor(sx)),iy0=Math.max(0,Math.floor(sy)),ix1=Math.min(w,Math.ceil(ex)),iy1=Math.min(h,Math.ceil(ey));
+      let weightSum=0,rSum=0,gSum=0,bSum=0,aSum=0,pixels=0;const colorGroups=new Map();
+      for(let py=iy0;py<iy1;py++)for(let px=ix0;px<ix1;px++){
+        const weight=Math.max(0,Math.min(ex,px+1)-Math.max(sx,px))*Math.max(0,Math.min(ey,py+1)-Math.max(sy,py));
+        if(!weight)continue;weightSum+=weight;pixels++;
+        const pr=pixelAt(px,py,0),pg=pixelAt(px,py,1),pb=pixelAt(px,py,2),pa=pixelAt(px,py,3);
+        rSum+=pr*weight;gSum+=pg*weight;bSum+=pb*weight;aSum+=pa*weight;
+        const key=`${quantizeChannel(pr)},${quantizeChannel(pg)},${quantizeChannel(pb)}`;let group=colorGroups.get(key);if(!group){group={weight:0,r:0,g:0,b:0,a:0};colorGroups.set(key,group)}
+        group.weight+=weight;group.r+=pr*weight;group.g+=pg*weight;group.b+=pb*weight;group.a+=pa*weight;
+      }
+      let r=weightSum?rSum/weightSum:0,g=weightSum?gSum/weightSum:0,b=weightSum?bSum/weightSum:0,a=weightSum?aSum/weightSum:0;
+      if(samplingMode==='dominant'&&colorGroups.size){
+        const centerX=Math.min(w-1,Math.max(0,Math.floor((sx+ex)/2))),centerY=Math.min(h-1,Math.max(0,Math.floor((sy+ey)/2)));
+        const centerKey=`${quantizeChannel(pixelAt(centerX,centerY,0))},${quantizeChannel(pixelAt(centerX,centerY,1))},${quantizeChannel(pixelAt(centerX,centerY,2))}`;
+        let winner=null;for(const [key,group] of colorGroups){if(!winner||group.weight>winner.weight||(Math.abs(group.weight-winner.weight)<1e-9&&key===centerKey))winner=group}
+        if(winner){r=winner.r/winner.weight;g=winner.g/winner.weight;b=winner.b/winner.weight;a=winner.a/winner.weight}
+      }
+      const di=(row*cols+col)*4;sampled.data[di]=r;sampled.data[di+1]=g;sampled.data[di+2]=b;sampled.data[di+3]=a;
+      let errSum=0,minError=Infinity,maxError=0;
+      for(let py=iy0;py<iy1;py++)for(let px=ix0;px<ix1;px++){
+        const weight=Math.max(0,Math.min(ex,px+1)-Math.max(sx,px))*Math.max(0,Math.min(ey,py+1)-Math.max(sy,py));if(!weight)continue;
+        const dr=pixelAt(px,py,0)-r,dg=pixelAt(px,py,1)-g,db=pixelAt(px,py,2)-b;
+        const d=Math.sqrt(dr*dr+dg*dg+db*db);errSum+=d*weight;minError=Math.min(minError,d);maxError=Math.max(maxError,d);
+      }
+      const meanError=weightSum?errSum/weightSum:0;let varianceSum=0;
+      for(let py=iy0;py<iy1;py++)for(let px=ix0;px<ix1;px++){
+        const weight=Math.max(0,Math.min(ex,px+1)-Math.max(sx,px))*Math.max(0,Math.min(ey,py+1)-Math.max(sy,py));if(!weight)continue;
+        const dr=pixelAt(px,py,0)-r,dg=pixelAt(px,py,1)-g,db=pixelAt(px,py,2)-b;
+        const d=Math.sqrt(dr*dr+dg*dg+db*db);varianceSum+=(d-meanError)*(d-meanError)*weight;
+      }
+      cellStats.push({col,row,rgb:[Math.round(r),Math.round(g),Math.round(b)],variance:weightSum?varianceSum/weightSum:0,range:weightSum?maxError-minError:0,minError:weightSum?minError:0,maxError:weightSum?maxError:0,pixels});
+    }
+    const sampledCanvas=document.createElement('canvas');sampledCanvas.width=cols;sampledCanvas.height=rows;sampledCanvas.getContext('2d').putImageData(sampled,0,0);
+    resultCanvas.width=cols*scale;resultCanvas.height=rows*scale;resultCanvas.hidden=false;
+    resultStage.querySelector('.empty')?.remove();resultCtx.imageSmoothingEnabled=false;resultCtx.clearRect(0,0,resultCanvas.width,resultCanvas.height);resultCtx.drawImage(sampledCanvas,0,0,resultCanvas.width,resultCanvas.height);
+    drawMetric(rangeCanvas,'range','rangeMeta');drawMetric(varianceCanvas,'variance','varianceMeta');drawHistogram(rangeChart,'range','#63dec0','rangeChartInfo');drawHistogram(varianceChart,'variance','#f1b35c','varianceChartInfo');
+    $('sourceMeta').textContent=`${w} × ${h} px`;
+    $('resultMeta').textContent=`${cols} × ${rows} 格 · ${cw} × ${ch} px · ${samplingMode==='average'?'面积平均':`量化主色（每通道 ${quantLevels} 档）`}`;
+    $('export').disabled=false;$('exportCsv').disabled=false;$('optimize').disabled=false;$('samplingMode').disabled=false;updateSamplingButton();
+  }
+  function optimizeGrid(){
+    if(!image)return;
+    const button=$('optimize');button.disabled=true;button.textContent='寻优中…';
+    setTimeout(()=>{
+      try{
+        const maxEdge=160,scale=Math.min(1,maxEdge/Math.max(image.naturalWidth,image.naturalHeight));
+        const pw=Math.max(1,Math.round(image.naturalWidth*scale)),ph=Math.max(1,Math.round(image.naturalHeight*scale));
+        const proxy=document.createElement('canvas');proxy.width=pw;proxy.height=ph;
+        const pctx=proxy.getContext('2d',{willReadFrequently:true});pctx.drawImage(image,0,0,pw,ph);
+        const rgba=pctx.getImageData(0,0,pw,ph).data,stride=pw+1,size=(pw+1)*(ph+1);
+        const sums=[new Float64Array(size),new Float64Array(size),new Float64Array(size)];
+        for(let y=0;y<ph;y++){
+          const rowSum=[0,0,0];
+          for(let x=0;x<pw;x++){
+            const pi=(y*pw+x)*4,ii=(y+1)*stride+x+1,above=y*stride+x+1;
+            for(let c=0;c<3;c++){rowSum[c]+=rgba[pi+c];sums[c][ii]=sums[c][above]+rowSum[c]}
+          }
+        }
+        function integral(table,x,y){
+          x=Math.max(0,Math.min(pw,x));y=Math.max(0,Math.min(ph,y));
+          const x0=Math.floor(x),y0=Math.floor(y),x1=Math.min(pw,x0+1),y1=Math.min(ph,y0+1),fx=x-x0,fy=y-y0;
+          const a=table[y0*stride+x0],b=table[y0*stride+x1],c=table[y1*stride+x0],d=table[y1*stride+x1];
+          return (a*(1-fx)+b*fx)*(1-fy)+(c*(1-fx)+d*fx)*fy;
+        }
+        function rect(table,x0,y0,x1,y1){return integral(table,x1,y1)-integral(table,x0,y1)-integral(table,x1,y0)+integral(table,x0,y0)}
+        function mod(v,p){return ((v%p)+p)%p}
+        function measure(cw,ch,ox,oy,cutoff=null){
+          cw=Math.max(1,cw);ch=Math.max(1,ch);ox=mod(ox,cw);oy=mod(oy,ch);
+          const kx0=Math.floor(-ox/cw),kx1=Math.ceil((pw-ox)/cw)-1,ky0=Math.floor(-oy/ch),ky1=Math.ceil((ph-oy)/ch)-1;
+          let highArea=0,cells=0;const ranges=cutoff===null?[]:null;
+          for(let ky=ky0;ky<=ky1;ky++)for(let kx=kx0;kx<=kx1;kx++){
+            const x0=Math.max(0,ox+kx*cw),x1=Math.min(pw,ox+(kx+1)*cw),y0=Math.max(0,oy+ky*ch),y1=Math.min(ph,oy+(ky+1)*ch),area=(x1-x0)*(y1-y0);
+            if(area<=0)continue;cells++;
+            const mean=[0,1,2].map(c=>rect(sums[c],x0,y0,x1,y1)/area);
+            const px0=Math.max(0,Math.floor(x0)),px1=Math.min(pw,Math.ceil(x1)),py0=Math.max(0,Math.floor(y0)),py1=Math.min(ph,Math.ceil(y1));
+            let min=Infinity,max=0;
+            for(let py=py0;py<py1;py++)for(let px=px0;px<px1;px++){
+              if(Math.min(x1,px+1)<=Math.max(x0,px)||Math.min(y1,py+1)<=Math.max(y0,py))continue;
+              const pi=(py*pw+px)*4,dr=rgba[pi]-mean[0],dg=rgba[pi+1]-mean[1],db=rgba[pi+2]-mean[2],distance=Math.sqrt(dr*dr+dg*dg+db*db);
+              min=Math.min(min,distance);max=Math.max(max,distance);
+            }
+            const range=max-min;
+            if(ranges)ranges.push(range);else if(range>cutoff)highArea+=area;
+          }
+          return {ranges,highArea,cells};
+        }
+        const sx=pw/image.naturalWidth,sy=ph/image.naturalHeight;
+        const baseW=Math.max(1,Number(cellW.value)*sx),baseH=Math.max(1,Number(cellH.value)*sy);
+        let best={cw:baseW,ch:baseH,ox:mod((Number(offsetX.value)||0)*sx,baseW),oy:mod((Number(offsetY.value)||0)*sy,baseH)};
+        const percentile=Math.max(50,Math.min(99.9,Number($('rangePercentile').value)||95));
+        const reference=measure(best.cw,best.ch,best.ox,best.oy).ranges.sort((a,b)=>a-b);
+        const threshold=reference[Math.min(reference.length-1,Math.ceil(reference.length*percentile/100)-1)]||0;
+        function score(cw,ch,ox,oy){const result=measure(cw,ch,ox,oy,threshold);return result.highArea/(pw*ph)+0.03*result.cells/(pw*ph)}
+        best.value=score(best.cw,best.ch,best.ox,best.oy);
+        const divisions=Math.max(2,Math.min(16,Math.round(Number($('offsetDivisions').value)||6)));
+        const iterations=Math.max(1,Math.min(8,Math.round(Number($('offsetIterations').value)||3)));
+        function findOffsets(cw,ch,startX,startY,joint=true){
+          let chosen={cw,ch,ox:mod(startX,cw),oy:mod(startY,ch),value:score(cw,ch,startX,startY)};
+          let spanX=cw,spanY=joint?ch:0;
+          for(let iteration=0;iteration<iterations;iteration++){
+            const centerX=chosen.ox,centerY=chosen.oy;
+            for(let yi=0;yi<=(joint?divisions:0);yi++)for(let xi=0;xi<=divisions;xi++){
+              const ox=iteration===0?cw*xi/divisions:mod(centerX+(xi/divisions-.5)*spanX,cw);
+              const oy=joint?(iteration===0?ch*yi/divisions:mod(centerY+(yi/divisions-.5)*spanY,ch)):startY;
+              const value=score(cw,ch,ox,oy);if(value<chosen.value)chosen={cw,ch,ox,oy,value};
+            }
+            spanX/=divisions;if(joint)spanY/=divisions;
+          }
+          return chosen;
+        }
+        const broad=[0.5,0.65,0.8,1,1.25,1.55,2],fine=[0.85,0.925,1,1.075,1.15];
+        const sizeMode=document.querySelector('input[name="sizeMode"]:checked')?.value||'free';
+        if(sizeMode==='aspect'){
+          for(const factors of [broad,fine]){
+            let chosen=best;
+            for(const factor of factors){
+              const maxFactor=Math.min(pw/baseW,ph/baseH),sharedFactor=Math.min(maxFactor,factor);
+              const cw=baseW*sharedFactor,ch=baseH*sharedFactor;
+              const candidate=findOffsets(cw,ch,best.ox,best.oy,true);
+              if(candidate.value<chosen.value)chosen=candidate;
+            }
+            best=chosen;
+          }
+        }else if(sizeMode==='fixed-size'){
+          const aligned=findOffsets(baseW,baseH,best.ox,best.oy,true);
+          if(aligned.value<best.value)best=aligned;
+        }else{
+          for(const factors of [broad,fine]){
+            let chosen=best;
+            for(const factor of factors){
+              const cw=Math.max(1,Math.min(pw,baseW*factor)),oy=mod(best.oy,best.ch),candidate=findOffsets(cw,best.ch,best.ox,oy,false);
+              if(candidate.value<chosen.value)chosen=candidate;
+            }
+            best=chosen;
+            chosen=best;
+            for(const factor of factors){
+              const ch=Math.max(1,Math.min(ph,baseH*factor)),ox=mod(best.ox,best.cw),candidate=findOffsets(best.cw,ch,ox,best.oy,false);
+              if(candidate.value<chosen.value)chosen=candidate;
+            }
+            best=chosen;
+            const aligned=findOffsets(best.cw,best.ch,best.ox,best.oy,true);if(aligned.value<best.value)best=aligned;
+          }
+        }
+        cellW.value=(best.cw/sx).toFixed(2);cellH.value=(best.ch/sy).toFixed(2);
+        offsetX.value=(best.ox/sx).toFixed(2);offsetY.value=(best.oy/sy).toFixed(2);
+        const finalMetrics=measure(best.cw,best.ch,best.ox,best.oy,threshold);draw();$('resultMeta').textContent+=` · 偏移 ${divisions} 分度 × ${iterations} 轮 · 第 ${percentile}% 分位阈值 ${threshold.toFixed(2)} · 超阈覆盖 ${(100*finalMetrics.highArea/(pw*ph)).toFixed(2)}%`;
+      }catch(error){$('resultMeta').textContent='寻优失败：图片过大或浏览器内存不足'}
+      finally{button.disabled=false;button.textContent='自动寻优'}
+    },30);
+  }
+  function load(file){if(!file||!file.type.startsWith('image/'))return;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(file);image=new Image();image.onload=draw;image.src=objectUrl;$('filename').textContent=file.name}
+  fileInput.addEventListener('change',e=>load(e.target.files[0]));
+  [cellW,cellH,offsetX,offsetY].forEach(el=>el.addEventListener('input',draw));
+  $('quantLevels').addEventListener('input',()=>{updateSamplingButton();draw()});
+  $('quantLevels').addEventListener('change',()=>{$('quantLevels').value=getQuantLevels();updateSamplingButton();draw()});
+  $('optimize').addEventListener('click',optimizeGrid);
+  $('samplingMode').addEventListener('click',()=>{if(!image)return;samplingMode=samplingMode==='average'?'dominant':'average';updateSamplingButton();draw()});
+  $('export').addEventListener('click',()=>{if(!image)return;const a=document.createElement('a');a.download='pixel-sampled.png';a.href=resultCanvas.toDataURL('image/png');a.click()});
+  $('exportCsv').addEventListener('click',()=>{if(!cellStats.length)return;const rows=[['列','行','采样RGB','颜色误差方差(RGB距离²)','颜色误差极差(RGB距离)','最小误差','最大误差','覆盖源像素数']];for(const c of cellStats)rows.push([c.col,c.row,`"${c.rgb.join(',')}"`,c.variance.toFixed(4),c.range.toFixed(4),c.minError.toFixed(4),c.maxError.toFixed(4),c.pixels]);const csv='\uFEFF'+rows.map(r=>r.join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='pixel-cell-color-stats.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+  function inspectCell(e,canvas){if(!gridInfo||!cellStats.length)return;const rect=canvas.getBoundingClientRect(),col=Math.max(0,Math.min(gridInfo.cols-1,Math.floor((e.clientX-rect.left)/rect.width*gridInfo.cols))),row=Math.max(0,Math.min(gridInfo.rows-1,Math.floor((e.clientY-rect.top)/rect.height*gridInfo.rows))),s=cellStats[row*gridInfo.cols+col];if(!s)return;$('cellStats').textContent=`格(${s.col}, ${s.row}) · RGB ${s.rgb.join('/')} · 方差 ${s.variance.toFixed(2)} · 极差 ${s.range.toFixed(2)} · 覆盖 ${s.pixels} 个原图像素`}
+  [resultCanvas,rangeCanvas,varianceCanvas].forEach(canvas=>{canvas.addEventListener('mousemove',e=>inspectCell(e,canvas));canvas.addEventListener('mouseleave',()=>{$('cellStats').textContent='悬停采样格查看该格统计'})});
+  rangeChart.addEventListener('mousemove',e=>inspectHistogram(e,rangeChart));varianceChart.addEventListener('mousemove',e=>inspectHistogram(e,varianceChart));
+  rangeChart.addEventListener('mouseleave',()=>{$('rangeChartInfo').textContent=`${cellStats.length} 格 · 分布范围`});varianceChart.addEventListener('mouseleave',()=>{$('varianceChartInfo').textContent=`${cellStats.length} 格 · 分布范围`});
+  for(const stage of [sourceStage,resultStage]){stage.addEventListener('dragover',e=>{e.preventDefault();stage.style.outline='2px solid var(--cyan)'});stage.addEventListener('dragleave',()=>stage.style.outline='');stage.addEventListener('drop',e=>{e.preventDefault();stage.style.outline='';load(e.dataTransfer.files[0])})}
+})();
+</script>
+</body>
+</html>
+
+

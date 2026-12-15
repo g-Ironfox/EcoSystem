@@ -28,6 +28,8 @@ class Runtime:
     busy: int = 0
     settings: dict = field(default_factory=dict)
     settings_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    world_time_stop: asyncio.Event = field(default_factory=asyncio.Event)
+    saved_world_time_ns: int = 0
 
 
 running: dict[str, Runtime] = {}
@@ -123,7 +125,20 @@ def load(room_id):
         if not row['active']:
             raise HTTPException(403, 'Room disabled')
         select_schema(conn, row['namespace'])
-        return row['namespace'], {p['cell']: p['body'] for p in conn.execute('SELECT * FROM game_plots')}, read_overrides(conn)
+        checkpoint = conn.execute('SELECT elapsed_ns FROM game_world_time WHERE singleton').fetchone()
+        return (row['namespace'], {p['cell']: p['body'] for p in conn.execute('SELECT * FROM game_plots')},
+                read_overrides(conn), checkpoint['elapsed_ns'] if checkpoint else 0)
+
+
+def write_world_time(connection, elapsed_ns):
+    connection.execute('''INSERT INTO game_world_time (singleton, elapsed_ns) VALUES (TRUE, %s)
+        ON CONFLICT (singleton) DO UPDATE SET elapsed_ns = GREATEST(game_world_time.elapsed_ns, EXCLUDED.elapsed_ns)''',
+        (elapsed_ns,))
+
+
+def save_world_time(elapsed_ns):
+    with db_session() as connection:
+        write_world_time(connection, elapsed_ns)
 
 
 def manage(room_id, action, initialize):

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#89b85d" />
+    <title>Little Acre</title>
+    <script type="module" crossorigin src="/assets/game-CE39cTyB.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/modulepreload-polyfill-B5Qt9EMX.js">
+    <link rel="modulepreload" crossorigin href="/assets/map-renderer-j7TVI37K.js">
+    <link rel="modulepreload" crossorigin href="/assets/skins-Cd8Q1l6E.js">
+    <link rel="stylesheet" crossorigin href="/assets/game-D11lHTjP.css">
+  </head>
+  <body>
+    <form id="room-join" class="room-join" method="get" action="/" hidden>
+      <h1>进入 Little Acre</h1>
+      <label>房间 ID <input name="room_id" required maxlength="64" pattern="[A-Za-z0-9_.\-]+" placeholder="meadow" /></label>
+      <label>角色 ID <input name="user_id" maxlength="64" pattern="[A-Za-z0-9_.\-]+" placeholder="留空生成访客 ID" /></label>
+      <input type="hidden" name="mode" />
+      <button type="submit">进入游戏</button>
+      <a href="/admin.html">房间管理 ↗</a>
+    </form>
+    <div id="app">
+      <header class="topbar">
+        <div class="header-actions">
+          <a class="icon-button admin-button" href="/admin.html" title="用户管理后台" aria-label="用户管理后台">♙</a>
+          <a class="icon-button" id="mode-toggle" href="/?mode=observer" title="观察模式">观察</a>
+          <button class="icon-button observer-inventory-button" id="observer-inventory" type="button" aria-label="查看目标背包" aria-haspopup="dialog">背包</button>
+          <button class="icon-button" id="share-room" title="Copy farm link" aria-label="Copy farm link">⧉</button>
+          <button class="icon-button" id="toggle-panel" title="Show or hide farm panel" aria-label="Show or hide farm panel" aria-expanded="false">☰</button>
+        </div>
+        <div class="topbar-left"><a class="brand" href="/" aria-label="Little Acre 首页"><span class="brand-mark"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAxklEQVR42mNgGAWjYBSMdMBIieb35yv/I/MFDdsZ6eIAdIvRASkOYaK25cSqISsE0A2eO+soinxymjXJIcFEbvyjW45LjGoOQPY9PouQ5YiJCqaBzoajDiDaAcgpGj2148oJNM0F2ByBz2FUKwmJLWSILQ2JCoGJayL+k2IwTYpidEfALCndcY4BmzhNcgGyI5B9So7FJDkgP2QFI7Ij0B0yIOUAtRxBUUFEDUewEKsQPRoGNAryQ1YwIjtowKKAWo4YBQMKADdtUmYxixG9AAAAAElFTkSuQmCC" alt="" /></span><span>Little Acre</span></a><button type="button" class="satiety-indicator" id="satiety-indicator" title="打开背包查看食物" aria-label="打开背包查看食物" aria-haspopup="dialog"><img src="data:image/svg+xml,%3csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20shape-rendering='crispEdges'%3e%3cpath%20fill='%23635b42'%20d='M5%2014h14v1h3v2h1v3h-2v2h-4v1H7v-1H3v-2H1v-3h1v-2h3z'/%3e%3cpath%20fill='%23b9bc8b'%20d='M5%2015h14v1h3v3h-2v2h-4v1H8v-1H4v-2H2v-3h3z'/%3e%3cpath%20fill='%23f7edc9'%20d='M6%2015h12v1h3v2h-2v2h-4v1H9v-1H5v-2H3v-2h3z'/%3e%3cpath%20fill='%23ded9ab'%20d='M7%2016h10v1h2v1h-2v1H7v-1H5v-1h2z'/%3e%3cpath%20fill='%23805436'%20d='M7%205h9v1h3v2h2v7h-1v2h-3v1H7v-1H4v-2H3v-5h1V7h3z'/%3e%3cpath%20fill='%23c68c45'%20d='M7%206h9v1h3v2h1v6h-3v2H7v-1H4v-6h1V8h2z'/%3e%3cpath%20fill='%23e6b867'%20d='M8%206h7v1h3v2h1v4H6v1H4v-4h1V8h3z'/%3e%3cpath%20fill='%23f8d78e'%20d='M8%207h3v2H8zm5%200h3v2h-3zM6%2010h3v1H6z'/%3e%3cpath%20fill='%23a96e39'%20d='M11%208h2v2h-1v2h-2v-1h1zm5%201h2v2h-1v2h-2v-1h1zM6%2015h11v1H6z'/%3e%3c/svg%3e" alt="" /><span>正在感受…</span></button></div>
+        <div class="day-label"><span class="sun-icon"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAtElEQVR42mNgGAUDDBgp0Xx9ceh/GFszdjVZZjENdAgwDdoooEbwEmPOaBSQHbQv96f8RxcTd5zDSHMHYLOYEocwkms5t4QWhvzXF9dIdgQTtSxHFycmpMhKhLgsJ1aeLAfAfEOs4TB1xIQCCy0KH1IKpNGCCCUKqB3sxJhNVAjA8jRyPscHYOqIKQtIjgJCjiDWkSQ7ANk3uCwhpyQcWnUBXWvDEdMiYhnoZvlov2AUDDgAAJ5fX5bjut1hAAAAAElFTkSuQmCC" alt="" /></span><span id="world-time">--:--</span></div>
+        <a class="room-link" id="switch-room" href="/" title="切换房间"><span id="room-label"></span> ↔</a>
+        <div class="connection"><i></i><span id="connection-label">正在连接农场</span><b id="player-count">1 位角色</b></div>
+      </header>
+      <section class="life-status" id="life-status" role="status" hidden><span id="life-status-text"></span><a href="/admin.html">用户管理控制台 ↗</a></section>
+      <main class="layout">
+        <section class="game-column" aria-label="农场游戏">
+          <div class="game-frame"><div id="game"></div>
+            <section class="machine-panel" id="machine-panel" aria-label="机器交互" hidden>
+              <img class="machine-portrait" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADLElEQVR42tWXX0hTURzHv3dTqQcx1GQWIyxEUiRIFEUZFiKO7CFxQi1KCLFewqweRJpmSA/SCiNw9FKgBpv4kmZFmsniiiNCQitEQy5ZmeZDJDZZtwc9x3Pv7rn7E1r9YOyee3/nfD/n9/ud3+6A/82W3zllAJD6KuW/Jrgl4lqCUl+lPCc2yOyzTY2IliALsyURUS8+JzbIeoCRmiGUgzEpXfN+TUWhbC7vEQKLUzCX9wjRAsToPZwTG+RdBdcFInj1sgVNbSOoqSiUz5/MAwCZBxiuCaEAmtpGsC6GpNRtWPy0AgBodHnR0VxCx+2dYwCAu70vhagBmJ1xBc82P6PP1ePW2iIKEy5IUArITr788KOjuQSNLq/mRCLWWltE55DvP4oAAFjzdmNg7CMNfaPLSwXVoMTIHACQ/AF6/3HfqBBRDbAQACiIlqDaCEDu8YMAgN77vpAQXACeCM+IOAvw4N7rIL/n/V4hoj4QqemJA8ChI0WybhFK/gDMcUa6Kza34Ror3lJ/Ai23uuCos8Ph7KYQJBJBKSgrz5fN+5PXBtNLIXdK8kzspxyjEO8aGMH0ewn7MsywWy0UgqRDH2AdQvIHUHE6N0gMAHIPpynG3kFJIQ6AAgCA3WqBccbHL8IgAMZMqfFK8QPBbfimc2gtt4aNVMcHVhU+l45lhfdboBl6RtQ3PsX1c9TZaQTmJ2ei/zVUm298in70zOHsht1qAQB8N8YiJXMvLlysxpIQp98HIknB5MRXep2ZtTOoDningO0HmgDkWg1iSo3XFC1NNuHpwmfNYtQythlxWyQBIRCnspUFl52TpRjfeDII39AH7pHkdUJuEe6Rf2FWMEB6u7CumK4QffNqQuFfmmyCDxsA5yxmPHoxCwBw9Y8JUb0RkUVmBYOmqNpWtgtVAJCxHHCz94ttBTZyPewRPbqnoNhWYGMnkGi0ukWFX2LKKhJTlOf72tF8d6hTpF4/hkfK2R0V+DYfi7T0HUhIUPp11pdRH5ICHsiwR/QoAIY9ooeF0FrgysPRKt6id87kuAGg/XboNyOSCkGPcDP+Z6hrIOw32GiB1IL/nP0Gk1GW3CRFpIYAAAAASUVORK5CYII=" alt="" />
+              <div class="machine-content">
+                <div class="machine-heading"><strong data-machine-label>脱粒机</strong><span data-machine-percent>0%</span></div>
+                <p class="machine-recipe" data-machine-recipe>小麦 ×1 <span>→</span> 小麦种子 ×2 ＋ 麦秆 ×1</p>
+                <progress max="100" value="0" aria-label="加工进度"></progress>
+                <p class="machine-hint" data-machine-hint>按住空格或长按机器 10 秒 · 满格后产出</p>
+              </div>
+            </section><div class="toast" id="toast" aria-live="polite"></div></div>
+          <div class="game-footer"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span><span><kbd>空格</kbd> 使用手持物品</span><span>靠近机器，按住空格加工</span></div>
+          <button class="storage-prompt" id="storage-interact" type="button" aria-label="打开公共箱子" aria-haspopup="dialog" aria-keyshortcuts="E" hidden><span class="storage-prompt-title">公共箱子 <kbd>E</kbd> 打开</span><small>所有角色共享 · 也可点击箱子</small></button>
+          <nav class="hotbar" id="hotbar" aria-label="快捷栏"></nav>
+        </section>
+        <aside class="side-panel collapsed" id="farm-panel">
+          <div class="panel-heading"><div><span class="eyebrow">你的农场</span><h1>向日葵农场</h1></div><button class="icon-button" id="copy-room" title="复制房间链接" aria-label="复制房间链接">⧉</button></div>
+          <div class="weather-line"><span class="weather-icon"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAtElEQVR42mNgGAUDDBgp0Xx9ceh/GFszdjVZZjENdAgwDdoooEbwEmPOaBSQHbQv96f8RxcTd5zDSHMHYLOYEocwkms5t4QWhvzXF9dIdgQTtSxHFycmpMhKhLgsJ1aeLAfAfEOs4TB1xIQCCy0KH1IKpNGCCCUKqB3sxJhNVAjA8jRyPscHYOqIKQtIjgJCjiDWkSQ7ANk3uCwhpyQcWnUBXWvDEdMiYhnoZvlov2AUDDgAAJ5fX5bjut1hAAAAAElFTkSuQmCC" alt="" /></span><div><strong>晴朗的一天</strong><small>微风轻轻吹过田野</small></div><span class="temperature">21°</span></div>
+          <div class="divider"></div>
+          <div class="panel-actions">
+            <button class="backpack-button" id="open-inventory" aria-haspopup="dialog"><span>打开背包 <kbd>B</kbd></span><small id="inventory-capacity">24 格</small></button>
+            <button class="text-button" id="clear-farm">重置农田</button>
+          </div>
+          <div class="farm-note"><span>✦</span><p>选择底部快捷栏物品后，点击地块或机器进行交互。种子会消耗库存；机器需拿着对应材料并按住空格或长按机器。WASD 移动，1–8 切换快捷栏，B 打开背包，靠近箱子按 E 存取物品。背包中可指定物品栏位；同一物品再次放入会交换位置。</p></div>
+          <footer>小小农场 · 一起慢慢长大 <a href="/editor.html" target="_blank" rel="noopener">地图编辑器 ↗</a><a href="/art/index.html" target="_blank" rel="noopener">素材图鉴 ↗</a> <a href="/tools/pixel-grid-tool.html" target="_blank" rel="noopener">像素采样工具 ↗</a></footer>
+        </aside>
+      </main>
+    </div>
+    <dialog id="inventory-dialog" class="inventory-dialog" aria-labelledby="inventory-title" aria-describedby="inventory-status">
+      <header class="backpack-heading"><div><span class="eyebrow">随身收纳 · LITTLE ACRE</span><h2 id="inventory-title">我的背包</h2></div><button class="icon-button" id="close-inventory" aria-label="关闭背包" autofocus>×</button></header>
+      <p class="backpack-status" id="inventory-status" aria-live="polite">正在读取背包…</p>
+      <div class="backpack-toolbar"><div class="backpack-filters" role="group" aria-label="物品分类"><button data-inventory-filter="all" aria-pressed="true">全部</button><button data-inventory-filter="tools" aria-pressed="false">工具</button><button data-inventory-filter="seeds" aria-pressed="false">种子</button><button data-inventory-filter="crops" aria-pressed="false">收获</button><button data-inventory-filter="materials" aria-pressed="false">材料</button><button data-inventory-filter="food" aria-pressed="false">食物</button></div><button class="text-button" id="sort-inventory" disabled>整理背包</button></div>
+      <div class="inventory-grid" id="inventory-grid" role="group" aria-label="背包物品格"></div>
+      <div class="inventory-detail" id="inventory-detail">选择物品查看用途，放入底部快捷栏即可拿在手上。</div>
+      <footer class="backpack-footer"><span id="inventory-note">物品随你的用户 ID 保存</span><span>B / Esc 关闭</span></footer>
+    </dialog>
+    <dialog id="storage-dialog" class="storage-dialog" aria-labelledby="storage-title" aria-describedby="storage-status">
+      <header class="backpack-heading"><div><span class="eyebrow">农场设施 · LITTLE ACRE</span><h2 id="storage-title">公共箱子</h2></div><button class="icon-button" id="close-storage" aria-label="关闭箱子">×</button></header>
+      <p class="backpack-status" id="storage-status" aria-live="polite">正在读取箱子…</p>
+      <div class="storage-toolbar"><span>点击一格存入或取出该格物品（每格最多 99 个）</span><button class="text-button" id="deposit-all" title="批量存入背包中的收获和材料">存入全部材料</button></div>
+      <div class="storage-columns">
+        <section><h3>我的背包</h3><div class="storage-grid" id="storage-inventory-grid" role="group" aria-label="背包物品"></div></section>
+        <section><h3>箱子</h3><div class="storage-grid" id="storage-grid" role="group" aria-label="箱内物品"></div></section>
+      </div>
+      <footer class="backpack-footer"><span>箱子容量 192 格，所有角色共享</span><span>Esc 关闭</span></footer>
+    </dialog>
+  </body>
+</html>

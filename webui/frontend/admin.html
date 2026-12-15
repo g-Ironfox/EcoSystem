@@ -35,6 +35,7 @@
             <section id="room-settings" class="settings-section" aria-labelledby="settings-title" hidden>
               <h2 id="settings-title">游戏参数</h2>
               <form id="settings-form" class="create-form settings-form">
+                <label>每游戏分钟（现实毫秒）<input type="number" name="world_minute_ms" required min="100" max="60000" step="1" /></label>
                 <label>作物生长（秒）<input type="number" name="growth_seconds" required min="1" max="86400" step="1" /></label>
                 <label>饥饿死亡时限（秒）<input type="number" name="starvation_seconds" required min="1" max="86400" step="1" /></label>
                 <label>在线心跳消耗（点 / 分钟）<input type="number" name="online_satiety_per_minute" required min="0" max="60" step="1" /></label>

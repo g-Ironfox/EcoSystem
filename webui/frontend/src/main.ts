@@ -167,9 +167,22 @@ function connect() {
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({ user_id: userId });
   if (requestedObserverMode) params.set('mode', 'observer');
-  socket = new WebSocket(`${protocol}//${location.host}/ws/${encodeURIComponent(roomId)}?${params}`);
-  socket.addEventListener('message', (event) => {
+  const connection = new WebSocket(`${protocol}//${location.host}/ws/${encodeURIComponent(roomId)}?${params}`);
+  socket = connection;
+  let heartbeatTimer: number | undefined;
+  connection.addEventListener('open', () => {
+    heartbeatTimer = window.setInterval(() => {
+      if (connection.readyState === WebSocket.OPEN) connection.send(JSON.stringify({ type: 'heartbeat' }));
+    }, 1000);
+  });
+  connection.addEventListener('message', (event) => {
     const data = JSON.parse(event.data);
+    if (data.worldTime) {
+      const { day, hour, minute } = data.worldTime;
+      const pad = (value: number) => String(value).padStart(2, '0');
+      document.querySelector<HTMLElement>('#world-time')!.textContent = `第 ${day} 天 · ${pad(hour)}:${pad(minute)}`;
+    }
+    if (data.type === 'heartbeat') return;
     if ((data.type === 'settings' || data.type === 'welcome') && data.settings) {
       for (const [type, definition] of Object.entries(machineDefinitions)) {
         const seconds = data.settings[`${type.replaceAll('-', '_')}_seconds`];
@@ -282,7 +295,8 @@ function connect() {
       sceneRef?.setMap(currentMap);
     }
   });
-  socket.addEventListener('close', (event) => {
+  connection.addEventListener('close', (event) => {
+    window.clearInterval(heartbeatTimer);
     sceneRef?.cancelMachine();
     sessionReady = false;
     document.querySelector('.connection')?.classList.remove('online');
@@ -291,7 +305,7 @@ function connect() {
     connectionLabel.textContent = '连接中断，正在重连';
     window.setTimeout(connect, 1600);
   });
-  socket.addEventListener('error', () => socket?.close());
+  connection.addEventListener('error', () => connection.close());
 }
 
 function updatePlayers() {

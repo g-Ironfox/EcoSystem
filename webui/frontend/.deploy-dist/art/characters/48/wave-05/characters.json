@@ -1,0 +1,43 @@
+[
+  {
+    "id": "mutang",
+    "name": "木棠",
+    "role": "旧招牌描字人",
+    "subtitle": "褪色的店名不急着盖掉，她先把新字写在背面。",
+    "description": "她沿街替小店描补招牌。斜背的旧木牌比她的身体更宽，边缘留着上一层蓝绿漆，反面才是刚描好的朱砂色小字；腰间的短笔、粉笔和颜料匣分别处理描线、定位与补色。她走路时会下意识扶住肩带，遇到旧字便停下来多看一会。",
+    "traits": [
+      "斜背旧招牌 / 不对称短发结 / 微微前倾的步态",
+      "褪色蓝绿旧漆 / 朱砂新字 / 短笔与粉笔匣"
+    ],
+    "frameSize": [
+      32,
+      48
+    ],
+    "origin": [
+      0.5,
+      1
+    ],
+    "collection": "wave-05-study",
+    "assetBase": "wave-05/",
+    "sheet": "mutang-sheet.png",
+    "sheetSize": [
+      128,
+      192
+    ],
+    "framePrefix": "resident-48-mutang-r1",
+    "directions": [
+      "down",
+      "left",
+      "right",
+      "up"
+    ],
+    "framesPerDirection": 4,
+    "walkSequence": [
+      0,
+      1,
+      0,
+      3
+    ],
+    "runtimeIntegrated": false
+  }
+]
