@@ -10,6 +10,27 @@
 <p id="empty">未选择角色</p>
 <form id="settings" hidden>
 <div class="editor-heading"><h2 id="title"></h2><a id="observe" class="observe-link" target="_blank" rel="noopener">观察角色 ↗</a></div><p id="status"></p>
+<section id="iteration" aria-label="策略自迭代">
+<div class="iteration-head"><strong>策略自迭代</strong><button type="button" id="iterate">开始自迭代</button></div>
+<label class="task-prompt-label" for="task-prompt">优化任务提示词 <small>适用于所有住民，保存后生效</small></label>
+<textarea id="task-prompt" maxlength="12000" aria-describedby="task-prompt-help"></textarea>
+<div class="prompt-actions"><small id="task-prompt-help">说明希望策略优化什么。AgLang 手册和代码修改边界由系统固定附加。</small><button type="button" id="save-task-prompt">保存提示词</button><span id="prompt-state" role="status"></span></div>
+<small id="iteration-state" role="status"></small>
+<ol id="reports" aria-label="自迭代步骤"></ol>
+<details id="review" hidden><summary>查看通过测试的候选策略</summary><pre id="candidate"></pre></details>
+<div class="iteration-actions"><button type="button" id="abort" hidden>取消并保留原策略</button><button type="button" id="approve" hidden>确认并应用</button></div>
+</section>
+<details id="activity">
+<summary>活动日志 <span id="log-sync"></span></summary>
+<div class="log-controls">
+<label class="log-day">游戏日 <input id="log-day" type="number" min="1" step="1" placeholder="全部" aria-label="按游戏日筛选，留空显示全部"></label>
+<button type="button" id="log-all-days">全部日期</button>
+<select id="log-filter" aria-label="筛选本页日志"><option value="">本页全部</option><option value="policy">决策和结果</option><option value="request">动作请求</option><option value="event">收到事件</option></select>
+<button type="button" id="log-live">暂停刷新</button><button type="button" id="log-older">更早记录</button>
+</div>
+<small>按记录顺序，最新在前 · ≈ 表示推算的游戏时间 · 每位住民保留最近 5,000 条</small>
+<ol id="logs"></ol>
+</details>
 <fieldset id="inputs">
 <label>启用住民<input type="checkbox" name="enabled"></label>
 <label>所属房间<select name="room" required></select></label>
@@ -22,4 +43,5 @@
 </fieldset>
 <p id="notice" role="status"></p><p id="error" role="alert"></p>
 <footer><button type="button" id="cancel">重置</button><button id="save">保存并应用</button></footer>
-</form></section></div></main><script src="/static/app.js"></script></html>
+</form>
+</section></div></main><script src="/static/app.js"></script></html>

@@ -40,6 +40,15 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(a.step(13.2, .1), [])
         self.assertEqual(a.active, WAIT)
 
+    def test_activity_captures_decision_and_terminal_event(self):
+        records = []
+        self.agent.trace = lambda kind, detail: records.append((kind, detail))
+        self.agent.step(0, .1)
+        self.agent.receive(dict(type='action_result', status=409, message='occupied'), .01)
+        self.assertEqual([(kind, detail['action']) for kind, detail in records],
+                         [('action', 'plant'), ('result', 'plant')])
+        self.assertEqual(records[-1][1]['outcome'], 'rejected')
+
     def test_rejection_and_minimum_interval(self):
         a = self.agent
         self.assertEqual(a.step(0, .1)[0]['action'], 'seed')

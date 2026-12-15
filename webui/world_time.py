@@ -48,4 +48,6 @@ class WorldTime:
         day, within_day = divmod(elapsed, 1440)
         hour, minute = divmod(within_day, 60)
         return {"elapsedMinutes": elapsed, "day": day + 1, "hour": hour,
-                "minute": minute, "running": bool(self._leases)}
+                "minute": minute, "running": bool(self._leases),
+                "minuteMs": self._minute_ns // 1_000_000,
+                "elapsedGameMs": int(self._elapsed_minutes * 60_000)}

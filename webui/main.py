@@ -463,7 +463,8 @@ async def sync_inventory(user_id: str, message: str | None = None, *, storage_id
     active_sockets = set(room["player_sockets"].get(user_id, set())) | set(room["observer_sockets"].get(user_id, set()))
     for active_socket in active_sockets:
         try:
-            await active_socket.send_json({"type": "inventory", "inventory": inventory, "storageId": storage_id, "message": message})
+            await active_socket.send_json({"type": "inventory", "inventory": inventory, "storageId": storage_id, "message": message,
+                                           "worldTime": room["world_time"].snapshot()})
         except (RuntimeError, WebSocketDisconnect, OSError):
             pass
 
@@ -552,6 +553,7 @@ def public_state(room_id: str) -> dict[str, Any]:
 
 async def broadcast(room_id: str, message: dict[str, Any]) -> None:
     room = get_room(room_id)
+    message = {**message, "worldTime": room["world_time"].snapshot()}
     payload = json.dumps(message)
     for socket in tuple(room["sockets"]):
         try:
@@ -582,7 +584,7 @@ async def disconnect_user(user_id: str, reason: str) -> None:
         changed_rooms.append(room_id)
     for active_socket in removed_sockets:
         try:
-            await active_socket.send_json({"type": "error", "message": reason})
+            await active_socket.send_json({"type": "error", "message": reason, "worldTime": room["world_time"].snapshot()})
         except (RuntimeError, WebSocketDisconnect, OSError):
             pass
         try:
@@ -1216,7 +1218,8 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             "type": "welcome", "roomId": room_id, "mode": "observer" if observer else "player",
             "playerId": user_id, "userId": user_id,
             "connectionId": connection_id, "displayName": user["display_name"],
-            "inventory": inventory, "world": WORLD, "player": player, "settings": game_settings(), **map_data,
+            "inventory": inventory, "world": WORLD, "player": player, "settings": game_settings(),
+            "worldTime": room["world_time"].snapshot(), **map_data,
         })
         if room.get("closing"):
             await reject_socket(socket, "Room disabled")
@@ -1250,10 +1253,11 @@ async def room_socket(socket: WebSocket, room_id: str) -> None:
             try:
                 result = await apply_action(room_id, player, message, connection_id, read_only=observer)
                 if message.get("type") == "storage" and message.get("action") == "open" and result.get("inventory") is not None:
-                    await socket.send_json({"type": "inventory", "inventory": result["inventory"], "storageId": result.get("storageId")})
+                    await socket.send_json({"type": "inventory", "inventory": result["inventory"], "storageId": result.get("storageId"),
+                                            "worldTime": room["world_time"].snapshot()})
             except HTTPException as error:
                 if error.status_code in (403, 409):
-                    await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail, "machineId": message.get("machine_id"), "jobId": message.get("job_id")})
+                    await socket.send_json({"type": "action_result", "status": error.status_code, "message": error.detail, "machineId": message.get("machine_id"), "jobId": message.get("job_id"), "worldTime": room["world_time"].snapshot()})
     except (WebSocketDisconnect, OSError, RuntimeError):
         pending_players.discard(user_id)
     finally:

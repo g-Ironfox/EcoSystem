@@ -15,6 +15,9 @@ PLOTS = {TILL: ('hoe', 'hoe', 'tilling'), PLANT: ('seed', 'wheat_seed', 'sowing'
          WATER: ('water', 'water', 'watering'), HARVEST: ('harvest', 'scythe', 'harvesting')}
 OBJECTS = {'thresher': 1, 'stone-mill': 2, 'prep-board': 3, 'oven': 4, 'crate': 5}
 EVENTS = {'state': 1, 'map': 3, 'inventory': 4, 'plot': 5, 'machine': 6}
+ACTION_NAMES = {WAIT: 'wait', MOVE: 'move', TILL: 'till', PLANT: 'plant', WATER: 'water',
+                HARVEST: 'harvest', MACHINE: 'machine', EAT: 'eat', DEPOSIT: 'deposit',
+                CONTINUE: 'continue', INTERRUPT: 'interrupt'}
 
 
 @lru_cache(maxsize=32)
@@ -28,6 +31,7 @@ class ActionRuntime(FarmWorld):
     def __init__(self, welcome, slot, residents, speed=40, algorithm=''):
         super().__init__(welcome, slot, residents, speed)
         self.connection = welcome.get('connectionId')
+        self.trace = None
         self.vm = program(algorithm).create_vm(memory_limit=250_000)
         self.memory = self.vm.alloc('struct Memory')
         self.decide = self.vm.function('decide', returns=aglang.AgType.struct('Action'))
@@ -56,6 +60,9 @@ class ActionRuntime(FarmWorld):
         self.field_indices = {cell: i for i, cell in enumerate(self.fields)}
 
     def _finish(self, outcome, error=None):
+        if self.trace:
+            self.trace('result', dict(action=ACTION_NAMES.get(self.active, str(self.active)), target=self.target,
+                                      outcome=('success', 'rejected', 'timeout', 'interrupted')[outcome], message=error))
         self._queue(dict(kind=2, action=self.active, target=self.target, outcome=outcome))
         self.last_error = error
         self.active = WAIT
@@ -230,6 +237,8 @@ class ActionRuntime(FarmWorld):
             self.next_decision = now + .1
             try:
                 kind, index, wake_at = self._choose(now)
+                if self.trace:
+                    self.trace('action', dict(action=ACTION_NAMES.get(kind, str(kind)), target=index, wake_at=wake_at))
                 if self.active:
                     if kind == INTERRUPT:
                         if self.job or self.active == MOVE:

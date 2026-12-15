@@ -34,6 +34,10 @@ services:
   npc-manager:
     volumes:
       - ./npc-manager/main.py:/app/main.py:ro
+      - ./npc-manager/iteration.py:/app/iteration.py:ro
+      - ./npc-manager/policy_check.py:/app/policy_check.py:ro
+      - ./npc-manager/policy_scope.py:/app/policy_scope.py:ro
+      - ./npc-manager/aglang-user-guide.md:/app/aglang-user-guide.md:ro
       - ./npc-manager/static:/app/static:ro
       - ./webui/frontend/src/assets/tiles:/app/static/portraits:ro
       - ./npc:/app/npc:ro

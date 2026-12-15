@@ -48,6 +48,22 @@ footer { justify-content: end; margin-top: 24px; }
 #save { background: #21654d; color: white; }
 #save:hover:not(:disabled) { background: #194e3c; }
 #error { color: #a53824; }
+#activity { margin: 0 0 22px; border: 1px solid #dbe3d9; border-radius: 8px; padding: 12px 14px; background: #fbfcfa; }
+#activity summary { cursor: pointer; overflow-wrap: anywhere; }
+#activity>summary { font-weight: 650; }
+#log-sync { color: #68796e; font-size: 12px; margin-left: 8px; }
+.log-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 8px; }
+.log-controls>* { font-size: 13px; padding: 6px 9px; }
+.log-controls .log-day { min-height: 0; margin: 0; padding: 0; gap: 6px; }
+.log-day #log-day { width: 6.5em; padding: 6px 8px; }
+#logs { max-height: 420px; overflow: auto; padding: 0; list-style: none; font-size: 13px; margin: 8px 0 0; }
+#logs li { padding: 9px 5px; border-top: 1px solid #e1e8df; }
+#logs time, #logs b { display: inline-block; margin-right: 10px; font-size: 12px; }
+#logs time { color: #52665a; font-variant-numeric: tabular-nums; }
+#logs b { color: #21654d; }
+#logs .event { color: #365c96; }
+#logs .request { color: #865523; }
+#logs pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #47564c; font: 12px/1.45 ui-monospace, Consolas, monospace; }
 p { overflow-wrap: anywhere; line-height: 1.5; }
 p:empty { display: none; }
 @media (max-width: 760px) {
@@ -67,3 +83,25 @@ p:empty { display: none; }
   label input:not([type="checkbox"]), label select { width: 55%; }
   #algorithm { min-height: 300px; font-size: 12px; }
 }
+#iteration { padding: 14px; background: #f1f6ee; border: 1px solid #dbe3d9; border-radius: 8px; margin-bottom: 12px; }
+.iteration-head, .iteration-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+#iteration button { font-size: 13px; padding: 7px 12px; }
+#iterate, #approve { background: #21654d; color: white; }
+#iteration-state, #review, .iteration-actions button { margin-top: 10px; }
+#reports { font-size: 13px; overflow-wrap: anywhere; padding-left: 22px; }
+#reports li { padding: 6px 0; border-bottom: 1px solid #dbe3d9; line-height: 1.6; }
+#reports li span { float: right; margin-left: 8px; color: #21654d; font-weight: 600; }
+#reports li div { clear: both; color: #516357; white-space: pre-wrap; }
+#reports [data-state="running"] span { color: #805409; }
+#reports :is([data-state="failed"], [data-state="rejected"]) span { color: #a33628; }
+#reports:empty { display: none; }
+#candidate { padding: 12px; overflow: auto; max-height: 320px; background: white; font: 13px/1.5 monospace; }
+#review summary { cursor: pointer; }
+
+.task-prompt-label { display: flex; gap: 8px; align-items: baseline; margin-top: 12px; }
+.task-prompt-label small, #task-prompt-help, #prompt-state { color: #68766b; font-size: 12px; }
+#task-prompt { width: 100%; min-height: 150px; margin-top: 6px; padding: 10px; resize: vertical; border: 1px solid #cbd7c9; border-radius: 6px; background: #fff; font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.prompt-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.prompt-actions #task-prompt-help { flex: 1 1 240px; }
+.prompt-actions button { padding: 6px 10px; font-size: 12px; }
+@media (max-width: 760px) { #task-prompt { min-height: 190px; } }

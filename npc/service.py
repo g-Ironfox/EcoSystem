@@ -64,6 +64,7 @@ class NpcController(threading.Thread):
         self.resident, self.settings, self.stop_event = resident, settings, stop_event
         self.slot, self.residents = slot, residents
         self.rng = random.Random(f"{settings.seed}:{resident.id}")
+        self.activity = None
         self._lock = threading.Lock()
         self._status: dict[str, Any] = {
             "id": resident.id, "name": resident.name, "thread": self.name,
@@ -86,7 +87,12 @@ class NpcController(threading.Thread):
 
     def _control(self, socket: Any, welcome: dict[str, Any]) -> None:
         with ActionRuntime(welcome, self.slot, self.residents, self.settings.speed, self.settings.algorithm) as farmer:
+            farmer.trace = self._log if self.activity else None
             self._execute(socket, farmer)
+
+    def _log(self, kind, detail):
+        if self.activity is not None:
+            self.activity.record(kind, detail)
 
     def _execute(self, socket: Any, farmer: ActionRuntime) -> None:
         self._update(connected=True, phase=farmer.phase, x=farmer.x, y=farmer.y, last_error=None,
@@ -109,6 +115,7 @@ class NpcController(threading.Thread):
                     previous, deadline = now, now + period
                 for payload in payloads:
                     socket.send(json.dumps(payload))
+                    self._log("request", payload)
                 self._update(phase=farmer.phase, x=farmer.x, y=farmer.y,
                              field=farmer.field, batches=farmer.batches, last_error=farmer.last_error)
             decision_at = farmer.decision_at()
@@ -117,6 +124,7 @@ class NpcController(threading.Thread):
                 incoming = json.loads(socket.recv(timeout=max(0.001, min(next_wake - time.monotonic(), 0.2))))
             except TimeoutError:
                 continue
+            self._log("event", incoming)
             if incoming.get("type") == "error":
                 raise RuntimeError(incoming.get("message", "Game rejected controller"))
             if incoming.get("type") != "heartbeat":
@@ -131,6 +139,7 @@ class NpcController(threading.Thread):
                 with connect(self.url, open_timeout=3, close_timeout=1, ping_interval=20,
                              ping_timeout=20, compression=None, proxy=None) as socket:
                     welcome = json.loads(socket.recv(timeout=3))
+                    self._log("event", welcome)
                     if welcome.get("type") != "welcome" or welcome.get("userId") != self.resident.id:
                         raise RuntimeError(welcome.get("message", "Missing user welcome"))
                     connected_at = time.monotonic()

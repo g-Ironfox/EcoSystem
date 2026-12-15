@@ -67,12 +67,14 @@ async def snapshot(db):
         for resident in RESIDENTS:
             pipe.hmget(f'npc:config:{resident.id}', 'body', 'version')
             pipe.get(f'npc:status:{resident.id}')
+            pipe.hmget(f'npc:iteration:{resident.id}', 'token', 'phase')
         values = iter(await pipe.execute())
     rows = []
     for resident in RESIDENTS:
         body, version = next(values)
         status = next(values)
-        rows.append(dict(id=resident.id, name=resident.name, version=int(version or 0),
+        token, phase = next(values)
+        rows.append(dict(iteration=token, phase=phase, id=resident.id, name=resident.name, version=int(version or 0),
                          config=Config.model_validate_json(body) if body else None,
                          status=json.loads(status) if status else None))
     return rows

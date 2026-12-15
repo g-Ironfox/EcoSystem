@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 
 from redis import Redis, RedisError
 
+from .activity import Activity
 from .behavior import RESIDENTS
 from .control import COMMANDS, Config, client, connection_options, snapshot
 from .service import LOG, NpcController, Settings, health_server
@@ -21,19 +22,25 @@ def run_worker(slot, settings, version, stop):
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     resident = RESIDENTS[slot]
     controller = NpcController(resident, settings, stop, slot, len(RESIDENTS))
-    controller.start()
-    try:
-        with Redis(**connection_options()) as db:
+    controller.activity = Activity(resident.id, settings.room)
+    with Redis(**connection_options()) as db:
+        controller.start()
+        try:
             while controller.is_alive() and not stop.is_set():
                 state = dict(controller.status(), pid=os.getpid(), version=version, room=settings.room)
                 try:
                     db.set(f'npc:status:{resident.id}', json.dumps(state), ex=5)
+                    controller.activity.flush(db)
                 except RedisError:
-                    LOG.warning('Cannot publish %s status', resident.id)
+                    LOG.warning('Cannot publish %s status or activity', resident.id)
                 stop.wait(1)
-    finally:
-        stop.set()
-        controller.join()
+        finally:
+            stop.set()
+            controller.join()
+            try:
+                controller.activity.flush(db)
+            except RedisError:
+                LOG.warning('Final activity flush failed for %s', resident.id)
 
 
 @dataclass
@@ -82,13 +89,19 @@ class Supervisor:
         retiring = []
         for row in rows:
             worker = self.workers.get(row['id'])
-            if worker and (not worker.process.is_alive() or worker.version != row['version']
+            if worker and (row['iteration'] or not worker.process.is_alive() or worker.version != row['version']
                            or worker.config != row['config']):
                 retiring.append(self.workers.pop(row['id']).close())
         await asyncio.gather(*retiring)
         states = []
         for slot, row in enumerate(rows):
             key, config = row['id'], row['config']
+            if row['iteration']:
+                # Acknowledge only after the worker has exited and flushed its activity.
+                if row['phase'] == 'stopping':
+                    await db.delete(f'npc:status:{key}')
+                    await db.set(f'npc:offline:{key}', row['iteration'], ex=30)
+                continue
             if not config.enabled or self.shutdown.is_set():
                 continue
             if key not in self.workers:
